@@ -48,12 +48,15 @@ test('every size of cup reaches one final, with nobody lost on the way', () => {
 });
 
 test('the next stage waits for every table', () => {
-  const cup = newCup(names(6), 5);
+  const cup = newCup(names(6), 5, undefined, 4);
   Object.assign(cup.stages[0].tables[0].game, { phase: 'gameEnd', scores: [[0, 5, 9]] });
   assert.deepEqual(advance(cup, names(6)), []);
   finish(cup);
   assert.equal(advance(cup, names(6)).length, 1);
   assert.equal(seatIn(cup, cup.stages[1].tables[0].seats[0]).stage, 1);
+  // Every stage keeps the level and rounds the host chose
+  for (const { tables } of cup.stages) for (const { game } of tables) assert.deepEqual([game.level, game.rounds], [4, 5]);
+  assert.equal(cupView(cup).level, 4);
 });
 
 test('level players are separated by rounds won, then by lot', () => {

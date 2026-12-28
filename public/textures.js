@@ -1,6 +1,6 @@
 // The cards and every other surface are drawn here on canvases, so there are no image files to download.
 // Used by the 3D table and by the plain page.
-import { rankLabel, rankOf, suitOf } from './engine.js';
+import { HIGH_C, isHome, lengthOf, noteOf, rulesFor, stavePlace } from './theory.js';
 
 const INK = '#17161a'; const PAPER = '#dfe4da'; const BLUSH = '#f0cfc4';
 const PINK = '#d31b6b'; const TEAL = '#1fa6a5'; const YELLOW = '#e9ad25';
@@ -16,24 +16,64 @@ export function canvas(w, h, draw) {
   return el;
 }
 
-// Each suit fits a 100 x 100 box round its middle.
-const SUITS = [
-  'M0-50C12-30 46-12 46 14C46 38 18 42 7 24C8 38 14 46 22 50H-22C-14 46-8 38-7 24C-18 42-46 38-46 14C-46-12-12-30 0-50Z',
-  'M0 48C-10 26-48 4-48-20C-48-50-10-54 0-26C10-54 48-50 48-20C48 4 10 26 0 48Z',
-  'M-20-26A20 20 0 1 1 13-9A21 21 0 1 1 7 22C8 37 14 46 22 50H-22C-14 46-8 37-7 22A21 21 0 1 1-13-9A20 20 0 0 1-20-26Z',
-  'M0-50C10-32 24-14 38 0C24 14 10 32 0 50C-10 32-24 14-38 0C-24-14-10-32 0-50Z',
-].map((d) => new Path2D(d));
+/** Each note length has its own colour as well as its own shape. */
+const LENGTH_COLORS = [INK, PINK, '#0b6b73', '#a04e00'];
 
-function suitAt(ctx, suit, x, y, size, color) {
+/** A note of any length, with the middle of its head at x, y. r is half the height of the head. */
+function noteAt(ctx, length, x, y, r, color, { up = true, width = r * 0.42 } = {}) {
   ctx.save();
   ctx.translate(x, y);
-  ctx.scale(size / 100, size / 100);
-  ctx.fillStyle = color;
-  ctx.fill(SUITS[suit]);
+  ctx.fillStyle = ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  if (length < 2) {
+    // Hollow: a whole note is wide with an upright hole, a half note has a thin slanted one
+    ctx.ellipse(0, 0, r * (length ? 1.35 : 1.6), r, length ? -0.36 : 0, 0, 7);
+    ctx.ellipse(0, 0, r * (length ? 1.12 : 0.72), r * (length ? 0.5 : 0.8), length ? -0.6 : 0.9, 0, 7);
+    ctx.fill('evenodd');
+  } else {
+    ctx.ellipse(0, 0, r * 1.35, r, -0.36, 0, 7);
+    ctx.fill();
+  }
+  if (length) {
+    const side = (up ? 1 : -1) * (r * 1.27 - width / 2);
+    const end = (up ? -1 : 1) * r * 7;
+    ctx.beginPath();
+    ctx.moveTo(side, up ? -r * 0.3 : r * 0.3);
+    ctx.lineTo(side, end);
+    ctx.stroke();
+    if (length === 3) {
+      const d = up ? 1 : -1;
+      ctx.beginPath();
+      ctx.moveTo(side, end);
+      ctx.bezierCurveTo(side + r * 0.3, end + d * r * 2, side + r * 3, end + d * r * 2.4, side + r * 1.9, end + d * r * 5);
+      ctx.bezierCurveTo(side + r * 2.3, end + d * r * 3.2, side + r * 0.9, end + d * r * 2.8, side, end + d * r * 2.3);
+      ctx.fill();
+    }
+  }
   ctx.restore();
 }
 
-// ---------- Jack, queen and king: line drawings in profile ----------
+/** A sharp or flat, drawn rather than typed so it looks the same on every phone. r is half the gap between stave lines. */
+function accidentalAt(ctx, sign, x, y, r, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(r, r);
+  ctx.strokeStyle = color;
+  ctx.lineCap = 'butt';
+  const line = (d, width) => { ctx.lineWidth = width; ctx.stroke(new Path2D(d)); };
+  if (sign === '♯') {
+    line('M-0.42-2.5V2.7M0.42-2.7V2.5', 0.26);
+    line('M-1-0.55L1-1.05M-1 1.05L1 0.55', 0.6);
+  } else {
+    line('M-0.6-3.6V1.1', 0.28);
+    line('M-0.6-0.4C0.1-1.2 1-0.9 0.8-0.1C0.65 0.5 0 0.9-0.6 1.2', 0.42);
+  }
+  ctx.restore();
+}
+
+// ---------- People: line drawings in profile ----------
 const FACE = 'M60 118C52 134 51 148 53 160L40 186Q39 193 52 194L50 202Q41 207 50 212Q45 218 53 223Q51 240 68 243C88 244 104 234 114 220L132 140L110 108Z';
 const NECK = 'M78 236C80 256 76 268 66 280L142 284C128 268 122 246 122 216Z';
 const ROBE = 'M-8 372C0 316 34 288 68 274L98 300L138 272C186 284 214 318 222 372Z';
@@ -71,7 +111,7 @@ for (const p of Object.values(PEOPLE)) {
 }
 const [face, neck, robe] = [FACE, NECK, ROBE].map((d) => new Path2D(d));
 
-function person(ctx, rank, suit, main, paper, place = [82, 34, 0.93]) {
+function person(ctx, rank, length, main, paper, place) {
   const p = PEOPLE[rank];
   const fill = (path, color) => { ctx.fillStyle = color; ctx.fill(path); };
   const line = (path, color = INK, width = 8) => { ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke(path); };
@@ -102,7 +142,7 @@ function person(ctx, rank, suit, main, paper, place = [82, 34, 0.93]) {
   line(robe);
   fill(neck, paper); line(neck);
   fill(new Path2D('M60 276L98 300L144 274L150 292L98 326L52 294Z'), paper); line(new Path2D('M60 276L98 300L144 274L150 292L98 326L52 294Z'));
-  suitAt(ctx, suit, 98, 336, 28, paper);
+  noteAt(ctx, length, 96, 344, 8, paper);
   // head
   if (p.feather) { fill(p.feather, paper); line(p.feather); line(p.quill, INK, 6); }
   fill(face, paper); line(face);
@@ -122,55 +162,75 @@ function person(ctx, rank, suit, main, paper, place = [82, 34, 0.93]) {
   ctx.restore();
 }
 
-/** A story opponent's picture, in the same style as the picture cards. */
+/** A story opponent's picture: [hat and hair, note on their collar, robe, background]. */
 const LOOKS = {
-  Marina: [12, 1, PAPER, '#f6c9d3'], Finn: [11, 1, PAPER, '#f3d58b'], Coral: [12, 0, PAPER, '#a9d8d3'],
-  Otto: [11, 2, PAPER, '#f0b9a4'], Reed: [13, 1, PAPER, '#8fb3d9'], Viola: [13, 2, PAPER, '#8fc9b4'],
+  Pip: [11, 2, PINK, '#f3d58b'], Steph: [12, 3, '#0b6b73', '#f6c9d3'], Tria: [12, 1, INK, '#a9d8d3'],
+  Keyes: [13, 2, '#0b6b73', '#f0b9a4'], Dom: [11, 1, INK, '#8fb3d9'], Nona: [12, 0, PINK, '#8fc9b4'],
 };
 export const portrait = (name) => canvas(240, 240, (ctx, w, h) => {
-  const [who, suit, paper, behind] = LOOKS[name];
+  const [who, length, main, behind] = LOOKS[name];
   ctx.fillStyle = behind;
   ctx.fillRect(0, 0, w, h);
-  person(ctx, who, suit, suit % 2 ? PINK : INK, paper, [26, 14, 0.76]);
+  person(ctx, who, length, main, PAPER, [26, 14, 0.76]);
 });
 
-/** The front of a card. Everything needed to read it is in a slim column on the left, so it still shows in a fan. */
-export const cardFace = (card, floater) => canvas(W, H, (ctx) => {
-  const rank = rankOf(card); const suit = suitOf(card);
-  const main = suit % 2 ? PINK : INK;
-  const paper = floater ? BLUSH : PAPER;
+const LINE_GAP = 31;
+const BOTTOM_LINE = 170; // the line for E
+/** The height of a note on the card's stave, from its place above low C. */
+const staveY = (place) => BOTTOM_LINE - ((place - 2) * LINE_GAP) / 2;
+
+/**
+ * The front of a card: its note on a treble stave, spelled for the round's key. Everything needed to read it is on the left, so it
+ * still shows in a fan. look: { round, names: print the note's name too, plain: no wilds, for the home page }.
+ */
+export const cardFace = (card, { round = 1, names = true, plain = false } = {}) => canvas(W, H, (ctx) => {
+  const rules = rulesFor(1, round); // spelling is the same at every level
+  const length = lengthOf(card); const note = noteOf(card);
+  const wild = !plain && isHome(card, rules);
+  const main = LENGTH_COLORS[length];
   ctx.beginPath();
   ctx.roundRect(0, 0, W, H, 22);
   ctx.clip();
-  ctx.fillStyle = paper;
+  ctx.fillStyle = wild ? BLUSH : PAPER;
   ctx.fillRect(0, 0, W, H);
 
-  if (rank > 10) person(ctx, rank, suit, main, paper);
-  else {
-    // One large suit running off the edge, printed slightly out of line.
-    const [x, y, size] = rank === 1 ? [170, 150, 150] : [226, 158, 250];
-    suitAt(ctx, suit, x + 8, y - 8, size, TEAL);
-    suitAt(ctx, suit, x - 8, y + 8, size, YELLOW);
-    suitAt(ctx, suit, x, y, size, main);
-  }
-  suitAt(ctx, suit, 46, 48, 54, main);
-  ctx.fillStyle = main;
-  ctx.globalAlpha = 0.45;
-  ctx.fillRect(44, 90, 5, 56);
-  ctx.globalAlpha = 1;
-  ctx.font = '700 104px "Helvetica Neue", Helvetica, Arial, Roboto, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'alphabetic';
-  ctx.letterSpacing = rank === 10 ? '-13px' : '0px';
-  ctx.fillStyle = suit % 2 ? PINK : INK;
+  // The note's length again, large and printed slightly out of line
+  const [x, y, r] = [[186, 290, 31], [166, 326, 20], [166, 326, 20], [150, 326, 20]][length];
   ctx.save();
-  ctx.translate(rank === 10 ? 40 : 46, 240);
-  ctx.scale(rank === 10 ? 0.84 : 1, 1);
-  ctx.fillText(rankLabel(rank), 0, 0);
+  if (length) { ctx.beginPath(); ctx.rect(0, 202, W, H); ctx.clip(); }
+  for (const [dx, dy, color] of [[6, -6, TEAL], [-6, 6, YELLOW], [0, 0, main]]) noteAt(ctx, length, x + dx, y + dy, r, color, { width: r * 0.36 });
   ctx.restore();
 
-  ctx.strokeStyle = floater ? '#b9776a' : 'rgb(30 34 30 / .3)';
-  ctx.lineWidth = floater ? 9 : 4;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  for (let i = 0; i < 5; i++) { ctx.moveTo(0, BOTTOM_LINE - i * LINE_GAP); ctx.lineTo(W, BOTTOM_LINE - i * LINE_GAP); }
+  const place = stavePlace(note, rules);
+  if (place === 0) { ctx.moveTo(48, staveY(0)); ctx.lineTo(118, staveY(0)); } // low C's own line
+  ctx.stroke();
+  const name = rules.names[note];
+  noteAt(ctx, length, 83, staveY(place), LINE_GAP / 2 - 1, main, { up: place < 6, width: 6.5 });
+  if (name[1]) accidentalAt(ctx, name[1], 36, staveY(place), LINE_GAP / 2, main);
+
+  if (names) {
+    ctx.font = '700 92px "Helvetica Neue", Helvetica, Arial, Roboto, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = main;
+    ctx.fillText(name[0], 14, 336);
+    const wide = ctx.measureText(name[0]).width;
+    if (name[1]) accidentalAt(ctx, name[1], 14 + wide + 17, 288, 13, main);
+    // Low C and high C match in sets and chords, but not in runs
+    if (note === 0 || note === HIGH_C) {
+      const [tip, back] = note ? [272, 292] : [336, 316];
+      ctx.beginPath();
+      ctx.moveTo(14 + wide + 4, back); ctx.lineTo(14 + wide + 17, tip); ctx.lineTo(14 + wide + 30, back);
+      ctx.fill();
+    }
+  }
+
+  ctx.strokeStyle = wild ? '#b9776a' : 'rgb(30 34 30 / .3)';
+  ctx.lineWidth = wild ? 9 : 4;
   ctx.beginPath();
   ctx.roundRect(0, 0, W, H, 22);
   ctx.stroke();
@@ -209,13 +269,13 @@ export const cardBack = () => canvas(W, H, (ctx) => {
   ctx.strokeStyle = INK;
   ctx.lineWidth = 4;
   ctx.beginPath(); ctx.roundRect(17, 17, W - 34, H - 34, 12); ctx.stroke();
-  // The four suits in the middle
+  // The four note lengths in the middle
   const diamond = (ox, oy, w, h) => { ctx.beginPath(); ctx.moveTo(W / 2 + ox, H / 2 + oy - h); ctx.lineTo(W / 2 + ox + w, H / 2 + oy); ctx.lineTo(W / 2 + ox, H / 2 + oy + h); ctx.lineTo(W / 2 + ox - w, H / 2 + oy); ctx.closePath(); };
   ctx.lineJoin = 'round';
   for (const [ox, oy, color] of [[7, -7, TEAL], [-7, 7, YELLOW], [0, 0, PAPER]]) { diamond(ox, oy, 72, 88); ctx.fillStyle = color; ctx.fill(); }
   ctx.lineWidth = 6;
   ctx.stroke();
-  for (const [suit, x, y] of [[0, 0, -42], [1, 33, 0], [2, 0, 42], [3, -33, 0]]) suitAt(ctx, suit, W / 2 + x, H / 2 + y, 34, suit % 2 ? PINK : INK);
+  for (const [length, x, y] of [[0, 0, -48], [1, 32, 14], [2, -2, 58], [3, -36, 14]]) noteAt(ctx, length, W / 2 + x, H / 2 + y, 5.5, length % 2 ? PINK : INK, { width: 3.4 });
   edge(ctx);
 });
 
@@ -300,7 +360,7 @@ export const grain = () => canvas(256, 256, (ctx, w, h) => {
   ctx.putImageData(img, 0, 0);
 });
 
-/** A round marker: what a floater stands for, or a padlock on one that cannot be taken. */
+/** A round marker: what a wild stands for, or a padlock on one that cannot be taken. */
 export const tokenFace = (text) => canvas(128, 128, (ctx) => {
   const sunk = text === 'sunk';
   ctx.fillStyle = sunk ? INK : '#b45f50';
@@ -311,7 +371,7 @@ export const tokenFace = (text) => canvas(128, 128, (ctx) => {
     ctx.lineWidth = 10;
     ctx.beginPath(); ctx.arc(64, 56, 17, Math.PI, 0); ctx.stroke();
   } else {
-    ctx.font = `700 ${text.length > 1 ? 70 : 84}px "Helvetica Neue", Helvetica, Arial, Roboto, sans-serif`;
+    ctx.font = `700 ${text.length > 1 ? 66 : 84}px "Helvetica Neue", Helvetica, Arial, Roboto, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     const m = ctx.measureText(text);

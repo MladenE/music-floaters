@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { apply, newGame, viewFor } from '../public/engine.js';
+import { apply, newGame, readPiles, viewFor } from '../public/engine.js';
 import { botAction } from '../public/bot.js';
-import { SOUNDS, soundsFor } from '../public/sound.js';
+import { rulesFor, cardOf } from '../public/theory.js';
+import { SOUNDS, soundsFor, tuneOf } from '../public/sound.js';
 
 test('every move in a full game is heard, by every player', () => {
   const heard = {};
   for (let n = 0; n < 6; n++) {
-    let g = newGame(['A', 'B', 'C'].map((name) => ({ name })));
+    let g = newGame(['A', 'B', 'C'].map((name) => ({ name })), Math.random, { level: n + 1 });
     assert.equal(soundsFor(null, viewFor(g, 0))[0][0], 'deal');
     while (g.phase !== 'gameEnd') {
       const action = g.phase === 'play' ? botAction(viewFor(g, g.turn)) : { t: 'next' };
@@ -24,5 +25,13 @@ test('every move in a full game is heard, by every player', () => {
       g = next;
     }
   }
-  for (const name of ['float', 'roundWon', 'roundLost', 'gameWon', 'gameLost']) assert.ok(heard[name], `${name} was never heard`);
+  for (const name of ['float', 'pile', 'roundWon', 'roundLost', 'gameWon', 'gameLost']) assert.ok(heard[name], `${name} was never heard`);
+});
+
+test('a pile plays its own notes, and a wild plays the note it stands for', () => {
+  const G = rulesFor(3, 2); // G is wild
+  const tune = (cards, type) => tuneOf(readPiles(cards, G).find((p) => p.type === type), G);
+  assert.deepEqual(tune([cardOf(2, 4), cardOf(0, 7), cardOf(2, 11)], 'chord').together, true);
+  assert.deepEqual(tune([cardOf(2, 2), cardOf(0, 7), cardOf(2, 6)], 'run'), { notes: [2, 4, 6], lengths: [2, 2, 2], together: false });
+  assert.deepEqual(tune([cardOf(3, 11), cardOf(3, 7), cardOf(0, 11)], 'set'), { notes: [11, 11, 11], lengths: [0, 1, 3], together: false });
 });

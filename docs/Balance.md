@@ -35,9 +35,37 @@ How often a player who aims for the goal meets it in one game, win or lose. From
 - Sharps and flats are left in hand about as often as chance predicts
 - Discarding at random, like a beginner, adds up to a turn each and hardly changes the goals
 
+## The real app
+
+`npm run balance:engine` plays the app's own rules and Normal computer players, 2 to a game. From 200 games a level.
+
+| Level | Turns each | Sets / runs / chords | Nobody went out | Goal met without trying | Goal met when aiming for it |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 5.0 | 60 / 40 / 0% | 1% | 95% | – |
+| 2 | 5.5 | 80 / 20 / 0% | 3% | 52% | 90% |
+| 3 | 5.5 | 67 / 19 / 14% | 2% | 35% | 90% |
+| 4 | 5.0 | 69 / 18 / 13% | 3% | 49% | 95% |
+| 5 | 3.5 | 40 / 12 / 48% | 3% | 35% | 79% |
+| 6 | 5.0 | 63 / 14 / 23% | 3% | 1% | 90% |
+
+The last column is a one-off test of 200 to 400 games, with a computer player that lays goal piles first.
+
+### Story opponents
+
+Points a round gained or lost against a Normal player, at the opponent's own level. 2,500 rounds each, or 450 for Nona, who was given less time to think than in the app.
+
+| Opponent | Style | Points a round |
+| --- | --- | --- |
+| Pip | gentle | −2.5 ±0.2 |
+| Steph | eager | −1.4 ±0.2 |
+| Tria | steady | −0.6 ±0.2 |
+| Keyes | normal | 0 |
+| Dom | hard | +0.4 ±0.2 |
+| Nona | master | +0.7 ±0.4 |
+
 ## Can it be trusted?
 
-The same model playing original Floaters was compared with the real engine and its Normal computer players. Median turns each per round:
+The model agrees closely with the real app above. Before the app had music rules, the model playing original Floaters was also compared with the original engine and its Normal computer players. Median turns each per round:
 
 | | 2 players | 3 players | 4 players |
 | --- | --- | --- | --- |

@@ -1,7 +1,8 @@
 // Computer players. They only use what a person in that seat could see: their hand, the table and the top discard.
 import {
-  addOptions, addToPile, cardOf, cardPoints, handPoints, hasPile, rankOf, readPiles, shuffle, suitOf,
+  addOptions, addToPile, cardPoints, handPoints, hasPile, readChord, readRuns, readSet, shuffle,
 } from './engine.js';
+import { cardOf, isHome, lengthOf, noteOf, pitchOf, rulesOf } from './theory.js';
 
 const NODE_LIMIT = 4000;
 const QUICK_LIMIT = 60; // when imagining how a round might go
@@ -16,52 +17,74 @@ function choose(list, k) {
 }
 
 /** Every pile that can be made from a hand, as { cards, as } moves. */
-export function findPiles(hand, floater) {
-  const floaters = hand.filter((c) => rankOf(c) === floater);
-  const plain = hand.filter((c) => rankOf(c) !== floater);
-  const moves = new Map();
-  const add = (cards) => {
+export function findPiles(hand, rules) {
+  const homes = hand.filter((c) => isHome(c, rules));
+  const plain = hand.filter((c) => !isHome(c, rules));
+  const out = [];
+  const tried = new Set();
+  const add = (cards, read) => {
     const key = [...cards].sort((a, b) => a - b).join();
-    if (!moves.has(key)) moves.set(key, readPiles(cards, floater).map((as) => ({ t: 'meld', cards, as })));
+    if (tried.has(key)) return;
+    tried.add(key);
+    for (const as of read(cards, rules)) out.push({ t: 'meld', cards, as });
   };
-  for (const size of [3, 4]) for (const all of choose(floaters, size)) add(all);
-  for (const rank of new Set(plain.map(rankOf))) {
-    const same = plain.filter((c) => rankOf(c) === rank);
-    if (same.length + floaters.length < 3) continue;
+  for (const size of [3, 4]) for (const all of choose(homes, size)) add(all, readSet);
+  for (const pitch of new Set(plain.map(pitchOf))) {
+    const same = plain.filter((c) => pitchOf(c) === pitch);
+    if (same.length + homes.length < 3) continue;
     for (const size of [3, 4]) {
       for (let n = 1; n <= Math.min(size, same.length); n++) {
-        for (const some of choose(same, n)) for (const extra of choose(floaters, size - n)) add([...some, ...extra]);
+        for (const some of choose(same, n)) for (const extra of choose(homes, size - n)) add([...some, ...extra], readSet);
       }
     }
   }
-  for (const suit of new Set(plain.map(suitOf))) {
-    let held = 0; // a bit for each rank held in this suit
-    for (const c of hand) if (suitOf(c) === suit) held |= 1 << rankOf(c);
-    const own = floaters.some((c) => suitOf(c) === suit) ? 1 : 0;
-    for (let start = 1; start <= 11; start++) {
-      let count = ((held >> start) & 1) + ((held >> (start + 1)) & 1);
-      for (let end = start + 2; end <= 13; end++) {
-        count += (held >> end) & 1;
-        const ownIn = own && floater >= start && floater <= end ? 1 : 0;
+  const { line, wild, chords } = rules;
+  tried.clear();
+  for (const length of new Set(plain.map(lengthOf))) {
+    const has = line.map((note) => hand.includes(cardOf(length, note)));
+    const own = line.findIndex((note, i) => note === wild && has[i]);
+    for (let start = 0; start + 3 <= line.length; start++) {
+      let count = has[start] + has[start + 1];
+      for (let end = start + 2; end < line.length; end++) {
+        count += has[end];
+        const ownIn = own >= start && own <= end ? 1 : 0;
         const gaps = end - start + 1 - count;
-        if (count === ownIn || gaps > floaters.length - ownIn) continue;
-        const natural = [];
-        for (let r = start; r <= end; r++) if ((held >> r) & 1) natural.push(cardOf(suit, r));
-        const spare = floaters.filter((c) => !natural.includes(c));
-        for (const extra of choose(spare, gaps)) add([...natural, ...extra]);
+        if (count === ownIn || gaps > homes.length - ownIn) continue;
+        const natural = line.slice(start, end + 1).map((note) => cardOf(length, note)).filter((c) => hand.includes(c));
+        const spare = homes.filter((c) => !natural.includes(c));
+        for (const extra of choose(spare, gaps)) add([...natural, ...extra], readRuns);
+      }
+    }
+    if (!chords.length) continue;
+    const held = Array.from({ length: 12 }, () => []); // the cards of this length for each pitch, wild last
+    for (const c of [...plain, ...homes]) if (lengthOf(c) === length) held[pitchOf(c)].push(c);
+    let mask = 0;
+    held.forEach((cards, pitch) => { if (cards.length) mask |= 1 << pitch; });
+    for (const chord of chords) {
+      const missing = chord.mask & ~mask;
+      if (missing & (missing - 1)) continue; // two or more notes short
+      if (missing && !homes.length) continue;
+      let picks = [[]];
+      for (const pitch of chord.tones) if (held[pitch].length) picks = picks.flatMap((p) => held[pitch].map((c) => [...p, c])); // low or high C
+      for (const pick of picks) {
+        for (const extra of missing ? homes.filter((c) => !pick.includes(c)) : [null]) {
+          const cards = extra === null ? pick : [...pick, extra];
+          const as = readChord(cards, chord, rules);
+          if (as) out.push({ t: 'meld', cards, as });
+        }
       }
     }
   }
-  return [...moves.values()].flat();
+  return out;
 }
 
 /** Points left after discarding the highest card, which ends every turn. */
-const pointsLeft = (hand, floater) => handPoints(hand, floater) - Math.max(...hand.map((c) => cardPoints(c, floater)));
+const pointsLeft = (hand, rules) => handPoints(hand, rules) - Math.max(...hand.map((c) => cardPoints(c, rules)));
 
 /** Finds the run of moves that leaves the fewest points once a card is discarded. `out` means only that card is left. If `must` is a card, only plans that play it count.
  * `swaps` is false for no swapping, or a list of cards already placed this turn, which are not to be taken back. */
-export function bestPlays(hand, piles, owns, floater, swaps = [], must = null, limit = NODE_LIMIT) {
-  let best = { plays: [], left: must === null ? pointsLeft(hand, floater) : Infinity, out: false };
+export function bestPlays(hand, piles, owns, rules, swaps = [], must = null, limit = NODE_LIMIT) {
+  let best = { plays: [], left: must === null ? pointsLeft(hand, rules) : Infinity, out: false };
   let nodes = 0;
   const seen = new Set();
   const search = (h, table, own, plays, replaced, placed) => {
@@ -69,21 +92,21 @@ export function bestPlays(hand, piles, owns, floater, swaps = [], must = null, l
     const key = `${[...h].sort((a, b) => a - b)}|${table.map((p) => p.cards).join('/')}`;
     if (seen.has(key)) return;
     seen.add(key);
-    const left = pointsLeft(h, floater);
+    const left = pointsLeft(h, rules);
     if (left < best.left && !h.includes(must)) best = { plays, left, out: h.length === 1 };
     if (h.length === 1) return;
-    for (const m of findPiles(h, floater)) {
+    for (const m of findPiles(h, rules)) {
       // New piles have no id yet, so the search does not add to them; the next pass of the bot's turn will.
       search(h.filter((c) => !m.cards.includes(c)), table, true, [...plays, m], replaced, placed);
     }
     if (!own) return;
     table.forEach((pile, i) => {
       for (const card of h) {
-        for (const at of addOptions(pile, card, floater)) {
+        for (const at of addOptions(pile, card, rules)) {
           const isReplace = at.kind === 'replace';
           if (at.kind === 'swap' && !swaps) continue;
           if (isReplace && (!swaps || replaced)) continue; // one per plan keeps the search small
-          const { pile: next, taken } = addToPile(pile, card, at);
+          const { pile: next, taken } = addToPile(pile, card, at, rules);
           if (placed.includes(taken)) continue;
           const rest = h.filter((c) => c !== card);
           if (taken !== null) rest.push(taken);
@@ -99,22 +122,22 @@ export function bestPlays(hand, piles, owns, floater, swaps = [], must = null, l
 /**
  * How a bot plays. tools/strategy.mjs plays styles against each other to find what works.
  * swaps: exchange cards with piles. take: take the top discard when it leaves fewer points ('better'), whenever it
- * can be played ('always') or 'never'. hold: keep back 'nothing', 'floaters' or 'all' piles until about to go out.
+ * can be played ('always') or 'never'. hold: keep back 'nothing', 'wilds' or 'all' piles until about to go out.
  * danger: stop holding back once someone has this few cards. points: how keen to discard high cards.
- * pair / near: how much to value matching ranks and suit neighbours 1, 2 and 3 away.
+ * pair / near: how much to value the same note in another length, and scale neighbours 1, 2 and 3 away. chord: notes that share a chord.
  * guard: how much to avoid discarding cards that fit the table.
  * think: imagine the rest of the round before each move. Up to `worlds` deals for each idea, `width` discards considered
  * for each plan, `turns` at most, for `ms` milliseconds. `proof` is how sure it must be to overrule the Hard player's move.
  */
 export const NORMAL = {
-  swaps: true, take: 'better', hold: 'nothing', danger: 2, points: 0.45, pair: 5, near: [3, 2, 1], guard: 3,
+  swaps: true, take: 'better', hold: 'nothing', danger: 2, points: 1.1, pair: 5, near: [3, 2, 1], chord: 3, guard: 3,
 };
-// The best tactics found by tools/strategy.mjs. Holding floaters back pays with 2 or 3 players, but not with 4.
-const HARD = { ...NORMAL, points: 0.7, hold: 'floaters', danger: 3, withFour: { hold: 'nothing' } };
+// The best tactics found by tools/strategy.mjs. Holding wilds back pays with 2 or 3 players, but not with 4.
+const HARD = { ...NORMAL, points: 1.75, hold: 'wilds', danger: 3, withFour: { hold: 'nothing' } };
 const EASY = { ...NORMAL, swaps: false, guard: 0 };
 export const STYLES = {
   easy: EASY, normal: NORMAL, hard: HARD,
-  // Story mode only, each measured to be harder than the last: docs/Strategy.md
+  // Story mode only, each measured to be harder than the last: docs/Balance.md
   gentle: { ...EASY, take: 'never', points: 0 },
   eager: { ...EASY, points: 0 },
   steady: { ...NORMAL, points: 0, guard: 0 },
@@ -123,23 +146,29 @@ export const STYLES = {
 
 const swapsFor = (view, style) => style.swaps && (view.plays || 0) < SWAP_LIMIT && (view.placed ?? []);
 
-/** How useful a card is to keep: near neighbours in its suit and matching ranks. */
-function keepValue(card, hand, floater, style) {
-  if (rankOf(card) === floater) return 100;
+/** How useful a card is to keep: the same note in other lengths, and near neighbours and chord notes in its own length. */
+function keepValue(card, hand, rules, style) {
+  if (isHome(card, rules)) return 100;
+  const { line, harmony } = rules;
+  const at = line.indexOf(noteOf(card));
   let value = 0;
   for (const c of hand) {
     if (c === card) continue;
-    if (rankOf(c) === rankOf(card)) value += style.pair;
-    else if (suitOf(c) === suitOf(card)) value += style.near[Math.abs(rankOf(c) - rankOf(card)) - 1] ?? 0;
+    if (pitchOf(c) === pitchOf(card)) value += lengthOf(c) === lengthOf(card) ? 0 : style.pair;
+    else if (lengthOf(c) === lengthOf(card)) {
+      const near = line.indexOf(noteOf(c));
+      if (at >= 0 && near >= 0) value += style.near[Math.abs(near - at) - 1] ?? 0;
+      value += harmony[pitchOf(c) * 12 + pitchOf(card)] * style.chord;
+    }
   }
-  return value - cardPoints(card, floater) * style.points;
+  return value - cardPoints(card, rules) * style.points;
 }
 
-export function chooseDiscard(hand, piles, floater, style = NORMAL) {
+export function chooseDiscard(hand, piles, rules, style = NORMAL) {
   const score = (c) => {
-    let v = keepValue(c, hand, floater, style);
+    let v = keepValue(c, hand, rules, style);
     // Do not hand the next player a card that fits the table.
-    if (style.guard && piles.some((p) => addOptions(p, c, floater).length)) v += style.guard;
+    if (style.guard && piles.some((p) => addOptions(p, c, rules).length)) v += style.guard;
     return v;
   };
   const scores = hand.map(score);
@@ -147,7 +176,7 @@ export function chooseDiscard(hand, piles, floater, style = NORMAL) {
 }
 
 /** A hand and table after some plays. */
-function afterPlays(hand, piles, plays, seat) {
+function afterPlays(hand, piles, plays, seat, rules) {
   let h = hand; let table = piles;
   for (const m of plays) {
     if (m.t === 'meld') {
@@ -155,7 +184,7 @@ function afterPlays(hand, piles, plays, seat) {
       table = [...table, { ...m.as, id: `new${table.length}`, owner: seat }];
     } else {
       const i = table.findIndex((p) => p.id === m.pile);
-      const { pile, taken } = addToPile(table[i], m.card, m.at);
+      const { pile, taken } = addToPile(table[i], m.card, m.at, rules);
       h = h.filter((c) => c !== m.card);
       if (taken !== null) h.push(taken);
       table = table.with(i, pile);
@@ -164,20 +193,20 @@ function afterPlays(hand, piles, plays, seat) {
   return { hand: h, piles: table };
 }
 
-const canUse = (card, hand, piles, own, floater) => (own && piles.some((p) => addOptions(p, card, floater).length > 0))
-  || findPiles([...hand, card], floater).some((m) => m.cards.includes(card));
+const canUse = (card, hand, piles, own, rules) => (own && piles.some((p) => addOptions(p, card, rules).length > 0))
+  || findPiles([...hand, card], rules).some((m) => m.cards.includes(card));
 
 /** Takes a whole turn in an imagined round, much as the Hard player would but thinking less. Changes `s`. */
 function quickTurn(s, style, forced) {
-  const { floater, turn } = s;
+  const { rules, turn } = s;
   const own = hasPile(s, turn);
   let hand = s.hands[turn];
   let plays;
   if (forced !== 'deck' && !s.drawn && s.discard.length) {
     const top = s.discard.at(-1);
-    if (canUse(top, hand, s.piles, own, floater)) {
-      const after = bestPlays([...hand, top], s.piles, own, floater, [], top, QUICK_LIMIT);
-      if (after.plays.length && (forced || after.left < bestPlays(hand, s.piles, own, floater, [], null, QUICK_LIMIT).left)) {
+    if (canUse(top, hand, s.piles, own, rules)) {
+      const after = bestPlays([...hand, top], s.piles, own, rules, [], top, QUICK_LIMIT);
+      if (after.plays.length && (forced || after.left < bestPlays(hand, s.piles, own, rules, [], null, QUICK_LIMIT).left)) {
         plays = after.plays;
         hand = [...hand, s.discard.pop()];
       }
@@ -193,15 +222,15 @@ function quickTurn(s, style, forced) {
       }
       if (s.deck.length) hand = [...hand, s.deck.pop()];
     }
-    const best = bestPlays(hand, s.piles, own, floater, [], null, QUICK_LIMIT);
+    const best = bestPlays(hand, s.piles, own, rules, [], null, QUICK_LIMIT);
     plays = best.plays;
-    if (!best.out && style.hold === 'floaters' && plays.length && !s.hands.some((h, i) => i !== turn && h.length <= style.danger)) {
-      const plain = hand.filter((c) => rankOf(c) !== floater);
-      if (plain.length < hand.length) plays = plain.length ? bestPlays(plain, s.piles, own, floater, [], null, QUICK_LIMIT).plays : [];
+    if (!best.out && style.hold === 'wilds' && plays.length && !s.hands.some((h, i) => i !== turn && h.length <= style.danger)) {
+      const plain = hand.filter((c) => !isHome(c, rules));
+      if (plain.length < hand.length) plays = plain.length ? bestPlays(plain, s.piles, own, rules, [], null, QUICK_LIMIT).plays : [];
     }
   }
-  const next = afterPlays(hand, s.piles, plays, turn);
-  endQuickTurn(s, next, chooseDiscard(next.hand, next.piles, floater, style));
+  const next = afterPlays(hand, s.piles, plays, turn, rules);
+  endQuickTurn(s, next, chooseDiscard(next.hand, next.piles, rules, style));
 }
 
 function endQuickTurn(s, { hand, piles }, card) {
@@ -219,24 +248,25 @@ function endQuickTurn(s, { hand, piles }, card) {
  * (view.memory), as a player with a good memory would.
  */
 function think(view, best, hard, style) {
-  const { seat, floater, piles } = view;
+  const { seat, piles } = view;
+  const rules = rulesOf(view);
   const { worlds, width, turns, win } = style.think;
   const hand = view.hands[seat];
   const own = hasPile(view, seat);
   const top = view.discard[0];
   const ideas = []; // { first: the action to take, start: how an imagined round carries on from it }
   if (!view.drawn && (view.deckCount || view.discardCount > 1)) {
-    if (top === undefined || view.putBack || !canUse(top, hand, piles, own, floater)) return { t: 'draw', from: 'deck' };
+    if (top === undefined || view.putBack || !canUse(top, hand, piles, own, rules)) return { t: 'draw', from: 'deck' };
     for (const from of hard.from === 'deck' ? ['deck', 'discard'] : ['discard', 'deck']) ideas.push({ first: { t: 'draw', from }, start: (s) => quickTurn(s, style, from) });
   } else {
-    const plain = hand.filter((c) => rankOf(c) !== floater);
+    const plain = hand.filter((c) => !isHome(c, rules));
     const plans = [best.plays];
-    for (const plays of [plain.length ? bestPlays(plain, piles, own, floater, swapsFor(view, style)).plays : [], []]) {
+    for (const plays of [plain.length ? bestPlays(plain, piles, own, rules, swapsFor(view, style)).plays : [], []]) {
       if (!plans.some((p) => p.length === plays.length)) plans.push(plays);
     }
     for (const plays of plans) {
-      const next = afterPlays(hand, piles, plays, seat);
-      const likely = [...next.hand].sort((a, b) => keepValue(a, next.hand, floater, style) - keepValue(b, next.hand, floater, style));
+      const next = afterPlays(hand, piles, plays, seat, rules);
+      const likely = [...next.hand].sort((a, b) => keepValue(a, next.hand, rules, style) - keepValue(b, next.hand, rules, style));
       if (hard.t === 'discard' && !plays.length) likely.unshift(...likely.splice(likely.indexOf(hard.card), 1));
       for (const card of likely.slice(0, width)) ideas.push({ first: plays[0] ?? { t: 'discard', card }, start: (s) => endQuickTurn(s, next, card) });
     }
@@ -252,7 +282,7 @@ function think(view, best, hard, style) {
   const n = ideas.length;
   const sum = Array(n).fill(0); const squares = Array(n).fill(0); // of each idea's lead over the first
   const live = new Set(ideas.keys());
-  const error = (k, count) => Math.sqrt(Math.max(squares[k] / count - (sum[k] / count) ** 2, 1) / count);
+  const error = (k, count) => Math.sqrt(Math.max(squares[k] / count - (sum[k] / count) ** 2, 0.1) / count);
   const started = Date.now();
   let done = 0;
   while (done < worlds && live.size > 1 && (done < 24 || Date.now() - started < style.think.ms)) {
@@ -260,10 +290,10 @@ function think(view, best, hard, style) {
     const hands = view.counts.map((count, i) => (i === seat ? hand : deck.splice(0, count)));
     let first = 0;
     for (const k of live) {
-      const s = { floater, turn: seat, drawn: view.drawn, hands, piles, deck: [...deck], discard: [...discard], reshuffles: 0, winner: null };
+      const s = { rules, turn: seat, drawn: view.drawn, hands, piles, deck: [...deck], discard: [...discard], reshuffles: 0, winner: null };
       ideas[k].start(s);
       for (let t = 0; s.winner === null && t < turns; t++) quickTurn(s, style);
-      const points = s.hands.map((h) => handPoints(h, floater));
+      const points = s.hands.map((h) => handPoints(h, rules));
       const mine = points[seat];
       const result = (points.reduce((a, b) => a + b, 0) - mine) / (points.length - 1) - mine + (s.winner === seat ? win : 0);
       if (k === 0) first = result;
@@ -286,18 +316,19 @@ function think(view, best, hard, style) {
 
 /** Whether a computer player has picked up and can now go out, which it always does if it can. */
 export function canGoOut(view, style = STYLES[view.players[view.seat].bot] ?? NORMAL) {
-  return view.drawn && bestPlays(view.hands[view.seat], view.piles, hasPile(view, view.seat), view.floater, swapsFor(view, style), view.mustPlay ?? null).out;
+  return view.drawn && bestPlays(view.hands[view.seat], view.piles, hasPile(view, view.seat), rulesOf(view), swapsFor(view, style), view.mustPlay ?? null).out;
 }
 
 /** The bot's next single action, given viewFor(state, seat). Call again until its turn ends. */
 export function botAction(view, chosen = STYLES[view.players[view.seat].bot] ?? NORMAL) {
   const style = view.players.length === 4 ? { ...chosen, ...chosen.withFour } : chosen;
-  const { seat, floater, piles } = view;
+  const { seat, piles } = view;
+  const rules = rulesOf(view);
   const hand = view.hands[seat];
   const swaps = swapsFor(view, style);
   const must = view.mustPlay ?? null;
   const own = hasPile(view, seat);
-  const best = bestPlays(hand, piles, own, floater, swaps, must);
+  const best = bestPlays(hand, piles, own, rules, swaps, must);
   if (must !== null) return best.plays[0] ?? { t: 'putBack' };
 
   if (style.think && !best.out) return think(view, best, botAction(view, { ...style, think: null }), style);
@@ -306,7 +337,7 @@ export function botAction(view, chosen = STYLES[view.players[view.seat].bot] ?? 
   if (!view.drawn) {
     const top = view.discard[0];
     if (top !== undefined && !view.putBack && style.take !== 'never') {
-      const after = bestPlays([...hand, top], piles, own, floater, swaps, top);
+      const after = bestPlays([...hand, top], piles, own, rules, swaps, top);
       const allowed = style.hold !== 'all' || after.out || danger;
       if (allowed && after.left < (style.take === 'always' ? Infinity : best.left)) return { t: 'draw', from: 'discard' };
     }
@@ -315,11 +346,11 @@ export function botAction(view, chosen = STYLES[view.players[view.seat].bot] ?? 
   let plays = best.plays;
   if (!best.out && !danger) {
     if (style.hold === 'all') plays = [];
-    else if (style.hold === 'floaters') {
-      const plain = hand.filter((c) => rankOf(c) !== floater);
-      plays = plain.length ? bestPlays(plain, piles, own, floater, swaps).plays : [];
+    else if (style.hold === 'wilds') {
+      const plain = hand.filter((c) => !isHome(c, rules));
+      plays = plain.length ? bestPlays(plain, piles, own, rules, swaps).plays : [];
     }
   }
   if (plays.length) return plays[0];
-  return { t: 'discard', card: chooseDiscard(hand, piles, floater, style) };
+  return { t: 'discard', card: chooseDiscard(hand, piles, rules, style) };
 }

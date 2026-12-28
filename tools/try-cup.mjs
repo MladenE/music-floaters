@@ -46,7 +46,7 @@ players.forEach((p, me) => {
       assert.equal(seat, me);
       assert.equal(seats[view.seat], me);
       if (view.phase === 'gameEnd') return void results.add(`${stage}/${me}`);
-      assert.equal(view.rounds, rounds);
+      assert.deepEqual([view.rounds, view.level, cup.level], [rounds, 3, 3]);
       if (view.phase === 'play') view.hands.forEach((hand, i) => assert.equal(hand === null, i !== view.seat, 'someone else’s cards were sent'));
       const key = JSON.stringify([stage, view.round, view.phase, view.log, view.drawn, view.putBack, view.counts, view.piles.length]);
       if (key === answered) return;
@@ -57,7 +57,7 @@ players.forEach((p, me) => {
     } catch (err) { failed(err); }
   };
 });
-players[0].send({ t: 'start', rounds });
+players[0].send({ t: 'start', rounds, level: 3 });
 const { cup, players: names } = await done;
 await new Promise((r) => { setTimeout(r, 300); });
 cup.stages.forEach(({ tables }, stage) => tables.forEach((t) => t.rows.forEach(({ player }) => assert.ok(results.has(`${stage}/${player}`), `${names[player]} never saw their result`))));

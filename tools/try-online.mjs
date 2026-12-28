@@ -1,8 +1,9 @@
-// Plays a full online game against a running `npm run dev`: node tools/try-online.mjs [http://localhost:8787]
+// Plays a full online game against a running `npm run dev`: node tools/try-online.mjs [http://localhost:8787]. Set LEVEL to 1 to 6, default 5.
 import assert from 'node:assert/strict';
 import { botAction } from '../public/bot.js';
 
 const base = process.argv[2] || 'http://localhost:8787';
+const level = Number(process.env.LEVEL) || 5;
 const { code } = await (await fetch(`${base}/api/rooms`, { method: 'POST' })).json();
 const open = (room, name, token = crypto.randomUUID()) => new Promise((resolve) => {
   const ws = new WebSocket(`${base.replace('http', 'ws')}/api/rooms/${room}`);
@@ -29,7 +30,7 @@ let m = await until(b, (x) => x.players?.length === 2);
 assert.deepEqual(m.players, ['Ann', 'Ann 2']);
 send(b, { t: 'start' });
 assert.match((await until(b, (x) => x.t === 'error')).text, /host/);
-send(a, { t: 'start' });
+send(a, { t: 'start', level });
 m = await until(a, (x) => x.view);
 assert.equal(m.view.hands[1], null);
 assert.equal(JSON.stringify(m).includes(a.token), false);
@@ -58,5 +59,6 @@ while (m.view.phase !== 'gameEnd') {
 }
 const late = await open(code, 'Late');
 assert.match((await until(late, (x) => x.t === 'gone')).text, /already started/);
-console.log(`Online game finished: ${m.view.scores.length} rounds, ${moves} moves`);
+assert.equal(m.view.level, level);
+console.log(`Online game finished at level ${level}: ${m.view.scores.length} rounds, ${moves} moves`);
 process.exit(0);

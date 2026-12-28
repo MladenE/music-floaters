@@ -55,10 +55,9 @@ export class Room extends DurableObject {
     this.waiting = []; // tables where a new turn has started, until someone is told
     ctx.blockConcurrencyWhile(async () => {
       this.room = (await ctx.storage.get('room')) ?? null;
-      if (this.room?.game) { // saved before there were tables
-        const { game, turnSince, told, players } = this.room;
-        this.room.table = { seats: players.map((_, i) => i), game, turnSince, told };
-        delete this.room.game;
+      // Games saved before the music rules can't be carried on, so the room goes back to its lobby.
+      if (this.room?.game || (this.room?.table && !this.room.table.game.level) || (this.room?.cup && !this.room.cup.level)) {
+        for (const key of ['game', 'table', 'cup']) delete this.room[key];
       }
     });
   }
@@ -177,6 +176,7 @@ export class Room extends DurableObject {
       if (seat !== this.host()) throw new Error('Only the host can start.');
       if (room.table ? room.table.game.phase !== 'gameEnd' : room.cup && !cupOver(room.cup)) throw new Error('The game has already started.');
       const { players } = room;
+      const level = [1, 2, 3, 4, 5, 6].includes(msg.level) ? msg.level : 1;
       if (players.length < MIN_PLAYERS) throw new Error('You need at least 2 players.');
       // Anyone taken out last time gets another go. If they are still away, the computer plays for them.
       const here = this.online();
@@ -185,10 +185,10 @@ export class Room extends DurableObject {
         delete p.out;
       });
       if (players.length > MAX_PLAYERS) {
-        room.cup = newCup(players.map((p) => p.name), CUP_ROUNDS.includes(msg.rounds) ? msg.rounds : 5, rng);
+        room.cup = newCup(players.map((p) => p.name), CUP_ROUNDS.includes(msg.rounds) ? msg.rounds : 5, rng, level);
         room.cup.stages[0].tables.forEach((t) => this.newTurn(t));
       } else {
-        room.table = { seats: players.map((_, i) => i), game: newGame(players.map((p) => ({ name: p.name })), rng) };
+        room.table = { seats: players.map((_, i) => i), game: newGame(players.map((p) => ({ name: p.name })), rng, { level }) };
         this.newTurn(room.table);
       }
     } else if (msg?.t === 'back') {

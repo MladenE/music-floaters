@@ -1,7 +1,7 @@
 {
   "name": "Music Floaters",
   "short_name": "Music Floaters",
-  "description": "A 13-round music card game. Play against the computer or online with friends.",
+  "description": "A card game that teaches notes, scales and chords. Play against the computer or online with friends.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

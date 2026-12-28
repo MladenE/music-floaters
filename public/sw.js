@@ -1,12 +1,13 @@
 'use strict';
 
 // Bump when the list of files below changes.
-const CACHE = 'music-floaters-v1';
+const CACHE = 'music-floaters-v2';
 
 const APP_SHELL = [
   './',
   'style.css',
   'app.js',
+  'theory.js',
   'engine.js',
   'cup.js',
   'bot.js',
