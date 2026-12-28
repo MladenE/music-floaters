@@ -67,11 +67,11 @@ export function createScene(canvas, { onLost }) {
   const backMaterial = paper(texture(cardBack()));
   const faces = new Map();
   const blankMaterial = paper(texture(cardBlank()));
-  const faceMaterial = (card, floater) => {
+  let look = {}; // how the cards are drawn now: see cardFace()
+  const faceMaterial = (card) => {
     if (card < 0) return blankMaterial;
-    const key = floater ? card + 100 : card;
-    if (!faces.has(key)) faces.set(key, paper(texture(cardFace(card, floater))));
-    return faces.get(key);
+    if (!faces.has(card)) faces.set(card, paper(texture(cardFace(card, look))));
+    return faces.get(card);
   };
   const haloMaterial = new THREE.MeshStandardMaterial({ map: texture(softCard('#c9705f', 19)), transparent: true });
   const glowMaterial = new THREE.MeshBasicMaterial({ map: texture(softCard('#ffa41c', 19)), transparent: true, depthWrite: false, toneMapped: false });
@@ -150,9 +150,9 @@ export function createScene(canvas, { onLost }) {
   let clock = 0;
   let busyUntil = 0;
 
-  function makeCard(id, floater) {
+  function makeCard(id) {
     const group = new THREE.Group();
-    const front = new THREE.Mesh(cardGeometry.front, id === null ? backMaterial : faceMaterial(id, floater));
+    const front = new THREE.Mesh(cardGeometry.front, id === null ? backMaterial : faceMaterial(id));
     const back = new THREE.Mesh(cardGeometry.back, backMaterial);
     front.receiveShadow = true;
     // An unseen sheet throws the shadow, so its distance does not depend on the card's place in a pile.
@@ -168,7 +168,7 @@ export function createScene(canvas, { onLost }) {
     shade.position.set(0.015, -0.02, -0.025);
     group.add(front, back, caster, shade, glow, halo);
     scene.add(group);
-    return { id, floater, group, halo, glow, caster, token: null, label: '', tilt: [0, 0], at: null, move: null, to: null };
+    return { id, group, halo, glow, caster, token: null, label: '', tilt: [0, 0], at: null, move: null, to: null };
   }
   function drop(card) {
     scene.remove(card.group);
@@ -216,7 +216,7 @@ export function createScene(canvas, { onLost }) {
     const want = el ? Math.min(HEAP, discards - 1) : 0;
     while (under.length > want) drop(under.shift());
     while (under.length < want) {
-      const card = makeCard(-1 - under.length - discards, false);
+      const card = makeCard(-1 - under.length - discards);
       card.under = (under[0]?.under ?? 1) - 1 || -1;
       strays.add(card);
       under.unshift(card);
@@ -273,8 +273,8 @@ export function createScene(canvas, { onLost }) {
   }
 
   /**
-   * Call after the page changes. game: { key: changes with each deal, actor: seat that just moved, me: this player's
-   * seat, floater, glow: whether floaters stand out, discards: how many cards are in the discard pile } or null away from the table.
+   * Call after the page changes. game: { key: changes with each deal or new look, actor: seat that just moved, me: this player's
+   * seat, look: how to draw the cards, wild: the note that is wild, glow: whether wilds stand out, discards: how many cards are in the discard pile } or null away from the table.
    */
   function sync(rootEl, game) {
     root = rootEl;
@@ -286,7 +286,9 @@ export function createScene(canvas, { onLost }) {
       for (const c of cards.values()) drop(c);
       for (const c of [...strays]) drop(c);
       cards.clear();
-      for (const [k, m] of faces) if (k >= 100) { m.map.dispose(); m.dispose(); faces.delete(k); }
+      for (const m of faces.values()) { m.map.dispose(); m.dispose(); }
+      faces.clear();
+      look = game?.look ?? { plain: true };
     }
     const dealing = fresh && game?.dealing;
     const wasDiscards = discards;
@@ -309,8 +311,6 @@ export function createScene(canvas, { onLost }) {
     let given = 0;
     found.forEach((f) => {
       let card = cards.get(f.id);
-      const floater = game?.floater;
-      const isFloater = (f.id % 13) + 1 === floater;
       if (!card) {
         const under = [...strays].find((s) => s.under && s.id === f.id);
         if (under) {
@@ -318,7 +318,7 @@ export function createScene(canvas, { onLost }) {
           under.under = 0;
           card = under;
         } else {
-          card = makeCard(f.id, isFloater);
+          card = makeCard(f.id);
           const from = f.zone === 'hand' || (dealing && f.zone === 'top') ? spots.deck : f.zone === 'pile' || f.zone === 'top' ? seatSpot : null;
           const inPlace = !from || (fresh && !dealing) || (f.zone === 'top' && discards < wasDiscards);
           if (!inPlace) card.at = { ...from, flip: Math.PI };
@@ -332,7 +332,7 @@ export function createScene(canvas, { onLost }) {
       card.pile = f.pile;
       card.bob = f.bob;
       card.halo.visible = f.selected;
-      card.glow.visible = isFloater && game.glow && f.label !== 'sunk';
+      card.glow.visible = Boolean(game?.glow) && f.id % 13 === game.wild && f.label !== 'sunk';
       card.el = f.el;
       if (card.label !== f.label) {
         if (card.token) card.group.remove(card.token);
@@ -350,7 +350,7 @@ export function createScene(canvas, { onLost }) {
       spots.seats.forEach((seat, s) => {
         if (s === game.me) return;
         for (let i = 0; i < 7; i++) {
-          const card = makeCard(null, false);
+          const card = makeCard(null);
           card.at = { ...spots.deck, flip: Math.PI };
           strays.add(card);
           send(card, { ...seat, flip: Math.PI }, { delay: 150 + i * 90 + s * 25, then: () => drop(card) });

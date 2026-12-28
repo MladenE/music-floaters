@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { apply, cardOf, newGame, viewFor } from '../public/engine.js';
+import { apply, newGame, viewFor, wonRound } from '../public/engine.js';
+import { cardOf } from '../public/theory.js';
 import { botAction } from '../public/bot.js';
 import { NO_STATS, earned, gameStats, record, timeText } from '../public/stats.js';
 
 const run = (suit, from, n) => Array.from({ length: n }, (_, i) => cardOf(suit, from + i));
 
-/** Player 0 holds seven hearts in a row and goes out on their first turn. */
+/** Player 0 holds seven half notes in a row and goes out on their first turn. */
 function inOne() {
   let s = newGame([{ name: 'A' }, { name: 'B' }]);
   const hands = [run(1, 2, 7), run(0, 2, 7)];
@@ -18,7 +19,7 @@ function inOne() {
 
 test('out in one is noticed, and a long wait does not count as play', () => {
   const v = viewFor(inOne(), 0);
-  assert.deepEqual(v.history, [{ round: 1, winner: 0, won: [0], inOne: true, ms: 135_000, turns: [1, 0], piles: [1, 0], floaters: [0, 0] }]);
+  assert.deepEqual(v.history, [{ round: 1, winner: 0, won: [0], inOne: true, ms: 135_000, turns: [1, 0], piles: [1, 0], runs: [1, 0], chords: [0, 0], extended: [0, 0], notes: [7, 0], wilds: [0, 0] }]);
   const { stats, rewards } = record({ ...NO_STATS }, v);
   assert.equal(stats.inOne, 1);
   assert.equal(stats.fastest, 135_000);
@@ -46,7 +47,7 @@ test('winning a stuck round is a win, but not going out', () => {
 });
 
 test('stats add up over a whole game', () => {
-  let s = newGame([{ name: 'A' }, { name: 'B' }, { name: 'C' }]);
+  let s = newGame([{ name: 'A' }, { name: 'B' }, { name: 'C' }], Math.random, { level: 6 });
   let mine = { ...NO_STATS };
   let now = Date.now();
   while (s.phase !== 'gameEnd') {
@@ -57,7 +58,8 @@ test('stats add up over a whole game', () => {
   assert.equal(s.history.length, 13);
   assert.equal(mine.rounds, 13);
   assert.equal(mine.games, 1);
-  assert.equal(mine.won, s.scores.filter((r) => r[1] === 0).length);
+  assert.equal(mine.won, s.scores.filter((r, n) => wonRound(s, n).includes(1)).length);
+  assert.equal(mine.chords, s.history.reduce((sum, r) => sum + r.chords[1], 0));
   assert.equal(mine.mostPiles ?? 0, mine.piles);
   assert.equal(mine.lowest, s.scores.reduce((sum, r) => sum + r[1], 0));
   const { ms, awards } = gameStats(viewFor(s, 0));

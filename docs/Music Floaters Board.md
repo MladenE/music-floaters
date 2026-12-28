@@ -14,16 +14,8 @@ kanban-plugin: board
 
 ## To do
 
-- [ ] Playtest levels 1 to 3 with ordinary cards #you
-- [ ] Level 1 in the engine: notes, lengths, keys by round, wilds and beat scoring
-- [ ] Card faces: note on a stave, spelled for the key
-- [ ] Level 2: scale runs
-- [ ] Levels 3 and 4: chords
-- [ ] Computer players that understand chords and beats
-- [ ] Levels 5 and 6: naming chords
-- [ ] Story mode: six new opponents, each with a level and a skill goal
-- [ ] Piles play aloud
-- [ ] Rewrite the in-app rules, stats and rewards
+- [ ] Playtest each level in the app #you
+- [ ] Portraits drawn for the new opponents, who share the old picture cards' faces for now
 
 
 ## Doing
@@ -36,6 +28,16 @@ kanban-plugin: board
 - [x] Draft [[Rules]]
 - [x] [[Balance]] simulation
 - [x] Copy the working app from Floaters
+- [x] Level 1 in the engine: notes, lengths, keys by round, wilds and beat scoring
+- [x] Card faces: note on a stave, spelled for the key
+- [x] Level 2: scale runs
+- [x] Levels 3 and 4: chords
+- [x] Computer players that understand chords and beats
+- [x] Levels 5 and 6: naming chords
+- [x] Story mode: six new opponents, each with a level and a skill goal
+- [x] Piles play aloud
+- [x] Rewrite the in-app rules, stats and rewards
+- [x] Run the tests on every push
 
 
 

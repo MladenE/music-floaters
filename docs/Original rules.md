@@ -1,6 +1,6 @@
 # Original Floaters rules
 
-What the app plays today, kept for reference until [[Rules]] replaces it.
+The game Music Floaters grew from, kept for reference. The app plays [[Rules]].
 
 
 ## Set-up

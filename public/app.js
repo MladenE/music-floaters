@@ -1,12 +1,15 @@
 import {
-  ROUNDS, addOptions, apply, canDraw, cardLabel, cardName, cardOf, handPoints, hasPile, isWild, leaders, lowest, newGame, pileName, rankLabel,
-  rankName, rankOf, readPiles, roundsWon, suitOf, totals, viewFor,
+  ROUNDS, addOptions, apply, canDraw, handPoints, hasPile, isHomeSet, isWild, leaders, lowest, newGame, pileName, readPiles, roundsWon, standsFor,
+  totals, viewFor, wonRound,
 } from './engine.js';
+import {
+  KEYS, KINDS, LEVELS, cardName, cardOf, chordName, isHome, lengthOf, noteName, noteOf, points, rootLabel, rulesFor, rulesOf,
+} from './theory.js';
 import { CUP_ROUNDS, MAX_ENTRANTS, places, planCup, tableSizes } from './cup.js';
 import { botAction, canGoOut } from './bot.js';
 import { REACTIONS, REACT_GAP } from './react.js';
 import { baize, cardBack, cardBlank, cardFace, portrait, restOf } from './textures.js';
-import { STORY } from './story.js';
+import { STORY, goalCount, goalMet } from './story.js';
 import { NO_STATS, REWARDS, earned, gameStats, record, timeText } from './stats.js';
 import { setSax } from './music.js';
 import { answer, music, play, soundsFor, speakerDelay, wakeSound } from './sound.js';
@@ -102,11 +105,12 @@ function syncScene() {
   if (deals.session !== session || v.scores.length < deals.scores) deals.n++;
   deals = { session, scores: v.scores.length, n: deals.n };
   table3d.sync($app, {
-    key: `${deals.n}/${v.round}`,
+    key: `${deals.n}/${v.round}/${help().names}`,
     dealing: v.phase === 'play' && v.log.length <= 1,
     actor: v.log.at(-1)?.seat ?? v.turn,
     me: v.seat,
-    floater: v.floater,
+    look: lookOf(v),
+    wild: rulesOf(v).wild,
     glow: help().glow,
     discards: v.discardCount,
   });
@@ -144,7 +148,11 @@ $dialog.addEventListener('close', () => {
 $dialog.addEventListener('click', (e) => { if (e.target === $dialog && dialogKind !== 'result') $dialog.close(); });
 
 function rulesDialog() {
-  openDialog('rules', document.getElementById('rules').content.cloneNode(true), h('button.btn.main', { onclick: () => $dialog.close() }, 'Got it'));
+  const v = tableView();
+  openDialog('rules', document.getElementById('rules').content.cloneNode(true),
+    h('section', null, h('h3', null, 'Levels'), h('ul.stats.levels', null, Object.entries(LEVELS).map(([n, l]) => h(`li${v?.level === Number(n) ? '.now' : ''}`, null,
+      h('span', null, `${n}. ${l.name}`, h('small', null, l.about)), h('b', null, `${l.rounds} rounds`))))),
+    h('div.finish', null, h('button.btn.main', { onclick: () => $dialog.close() }, 'Got it')));
 }
 
 // Card pictures for the page itself: the dialogs, and everything when there is no 3D.
@@ -154,30 +162,37 @@ function picture(key, draw) {
   return pictures.get(key);
 }
 
-function cardEl(card, { floater, tag = 'span', as, ...props } = {}) {
-  const isFloater = rankOf(card) === floater;
-  const el = h(`${tag}.card${isFloater && props['data-zone'] && help().glow && props['data-label'] !== 'sunk' ? '.glow' : ''}`, { 'data-card': card, ...props }, as && h('span.as', { 'aria-hidden': 'true' }, as));
+/** How cards are drawn in this game: spelled for its key, with their names if the level still gives them. */
+const lookOf = (v) => ({ round: v.round, names: help().names });
+const PLAIN = { round: 1, names: true, plain: true };
+
+function cardEl(card, { v, tag = 'span', as, ...props } = {}) {
+  const rules = v && rulesOf(v);
+  const wild = v && isHome(card, rules);
+  const el = h(`${tag}.card${wild && props['data-zone'] && help().glow && props['data-label'] !== 'sunk' ? '.glow' : ''}`, { 'data-card': card, ...props }, as && h('span.as', { 'aria-hidden': 'true' }, as));
   // On the 3D table the scene draws this card instead.
-  if (!(table3d && props['data-zone'])) el.style.backgroundImage = picture(isFloater ? card + 100 : card, () => cardFace(card, isFloater));
-  if (tag === 'button') el.setAttribute('aria-label', cardName(card) + (isFloater ? ', floater' : ''));
+  if (!(table3d && props['data-zone'])) {
+    const look = v ? lookOf(v) : PLAIN;
+    el.style.backgroundImage = picture(`${card}/${Object.values(look)}`, () => cardFace(card, look));
+  }
+  if (tag === 'button') el.setAttribute('aria-label', cardName(card, rules ?? rulesFor(1, 1)) + (wild ? ', wild' : ''));
   return el;
 }
 
-/** Hints shown at the table. They fade as computer opponents get harder: Normal has no glow on the floaters, and Hard does
- * not point out where a chosen card can go either. Online games have both. */
+/** Hints at the table, which fade as the levels go up. names: printed on the cards. glow: wilds stand out. fits: a chosen card
+ * points out the piles it can go on. */
 function help() {
-  const v = session?.view;
-  const level = STORY[v?.story]?.level.toLowerCase() ?? v?.players.find((p) => p.bot)?.bot;
-  return { glow: level !== 'normal' && level !== 'hard', fits: level !== 'hard' };
+  const level = session?.view?.level ?? 1;
+  return { names: level <= 2 || store.get('names', false), glow: level <= 3, fits: level <= 4 };
 }
 
 /** `onTable`: part of the game rather than a dialog, so the 3D table draws it. */
-function pileCards(pile, floater, onTable = false) {
+function pileCards(pile, v, onTable = false) {
+  const rules = rulesOf(v);
   return h('span.cards', null, pile.cards.map((c, i) => {
-    let as;
-    if (isWild(pile, i)) as = rankLabel(pile.type === 'set' ? pile.rank : pile.start + i);
-    const label = as ?? (rankOf(c) === floater && 'sunk');
-    return cardEl(c, { floater, as: label === 'sunk' ? '🔒\uFE0E' : label, ...(onTable && { 'data-zone': 'pile', 'data-pile': pile.id, 'data-label': label }) });
+    const as = isWild(pile, i, rules) ? standsFor(pile, i, rules) : undefined;
+    const label = as ?? (isHome(c, rules) && 'sunk');
+    return cardEl(c, { v, as: label === 'sunk' ? '🔒\uFE0E' : label, ...(onTable && { 'data-zone': 'pile', 'data-pile': pile.id, 'data-label': label }) });
   }));
 }
 
@@ -215,7 +230,7 @@ function playMoves() {
   if (soundOn()) play(list, wait);
 }
 
-const musicOn = () => store.get('music', true);
+const musicOn = () => store.get('music', false);
 const saxOn = () => store.get('sax', false);
 setSax(saxOn());
 const playMusic = () => music(musicOn(), session?.clock);
@@ -240,6 +255,7 @@ function settingsDialog() {
       wakeSound(playMusic);
       play([['float']]);
     }),
+    row('Always show note names', store.get('names', false), () => { store.set('names', !store.get('names', false)); render(); }),
     row('Reactions', reactionsOn(), () => { store.set('reactions', !reactionsOn()); render(); }),
     row('3D graphics', store.get('graphics', '3d') === '3d', toggleGraphics),
     h('button.btn.main', { onclick: () => $dialog.close() }, 'Done'));
@@ -257,6 +273,10 @@ function onView() {
     if (view.phase === 'play' && dialogKind === 'result') closeDialog();
   }
   render();
+  if (view?.wrong && session.heardWrong !== view.wrong.n) {
+    session.heardWrong = view.wrong.n;
+    wrongDialog(view);
+  }
 }
 
 // Computer moves are worked out in brain.js, or here on the page if that cannot start.
@@ -289,26 +309,27 @@ class ComputerGame {
     this.update();
   }
 
-  static start(bots, level) {
-    return new ComputerGame(newGame([{ name: 'You' }, ...BOT_NAMES.slice(0, bots).map((name) => ({ name, bot: level }))]));
+  /** bot: how well they play. level: which rules. */
+  static start(bots, bot, level) {
+    return new ComputerGame(newGame([{ name: 'You' }, ...BOT_NAMES.slice(0, bots).map((name) => ({ name, bot }))], Math.random, { level }));
   }
 
   static story(n) {
-    return new ComputerGame({ ...newGame([{ name: 'You' }, { name: STORY[n].name, bot: STORY[n].bot }]), story: n });
+    return new ComputerGame({ ...newGame([{ name: 'You' }, { name: STORY[n].name, bot: STORY[n].bot }], Math.random, { level: n + 1 }), story: n });
   }
 
   update() {
     this.view = viewFor(this.game, 0);
     store.set(this.slot, this.game);
-    if (this.game.phase === 'gameEnd' && this.game.story !== undefined && beat(this.view)) {
-      store.set('beaten', Math.max(store.get('beaten', 0), this.game.story + 1));
+    if (this.game.phase === 'gameEnd' && this.game.story !== undefined && passed(this.view)) {
+      store.set('passed', Math.max(store.get('passed', 0), this.game.story + 1));
     }
     if (this.game.phase === 'play' && this.game.turn !== 0) this.botMove();
   }
 
   async botMove() {
     const { game } = this;
-    // The discards are there for anyone to remember. Only Viola does.
+    // The discards are there for anyone to remember. Only Nona does.
     const pause = new Promise((resolve) => { setTimeout(resolve, BOT_PAUSE); });
     const action = await askBot({ ...viewFor(game, game.turn), memory: game.discard });
     const { winning } = STORY[game.story] ?? {};
@@ -343,7 +364,7 @@ class ComputerGame {
       return onView();
     }
     const bots = this.game.players.slice(1);
-    session = ComputerGame.start(bots.length, bots[0].bot);
+    session = ComputerGame.start(bots.length, bots[0].bot, this.game.level);
     onView();
   }
 
@@ -466,7 +487,7 @@ class OnlineGame {
     this.ws.send(JSON.stringify(action));
   }
 
-  again() { this.send({ t: 'start' }); }
+  again() { this.send({ t: 'start', level: this.view.level }); }
 
   /** The player has switched away from the app, or come back. */
   look(here) {
@@ -598,9 +619,11 @@ function goHome() {
 
 
 // ---------- Home and lobby ----------
-const setup = { bots: store.get('bots', 2), level: store.get('level', 'normal'), cupRounds: store.get('cupRounds', 5), code: '' };
+const setup = { bots: store.get('bots', 2), level: store.get('level', 'normal'), cupRounds: store.get('cupRounds', 5), rules: store.get('rules', 1), code: '' };
+/** A saved game, unless it is from before the music rules. */
+const savedGame = (slot) => { const g = store.get(slot); return g?.level && g.fines ? g : null; };
 
-function choice(legend, key, options) {
+function choice(legend, key, options, onchange) {
   return h('fieldset.field', null, h('legend', null, legend), h('div.choices', null, options.map(([value, label]) => h('button', {
     type: 'button',
     'aria-pressed': String(setup[key] === value),
@@ -608,8 +631,17 @@ function choice(legend, key, options) {
       setup[key] = value;
       store.set(key, value);
       for (const b of e.currentTarget.parentElement.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
+      onchange?.();
     },
   }, label))));
+}
+
+/** Which level's rules to play by, with a line about the one chosen. */
+function levelChoice() {
+  const about = h('p.about');
+  const tell = () => { const l = LEVELS[setup.rules]; about.textContent = `${l.name}, ${l.rounds} rounds. ${l.about}`; };
+  tell();
+  return h('div', null, choice('Level', 'rules', Object.keys(LEVELS).map((n) => [Number(n), n]), tell), about);
 }
 
 function joinRoom(code) {
@@ -655,12 +687,12 @@ async function createRoom() {
   }
 }
 
-const HERO = [cardOf(0, 1), cardOf(1, 12), cardOf(2, 13), cardOf(3, 10)];
+const HERO = [cardOf(0, 0), cardOf(1, 4), cardOf(2, 7), cardOf(3, 12)]; // C, E, G, C
 
 function homePage() {
-  const saved = store.get('game');
+  const saved = savedGame('game');
   return h('main.home', null,
-    h('header', null, h('h1', null, 'Music Floaters'), h('p', null, '13 rounds. Lowest score wins.')),
+    h('header', null, h('h1', null, 'Music Floaters'), h('p', null, 'Lay runs, sets and chords. Lowest score wins.')),
     h('div.fan', { 'aria-hidden': 'true' }, HERO.map((c, i) => cardEl(c, { 'data-zone': 'hero', 'data-turn': [0.18, 0.06, -0.06, -0.18][i] }))),
     h('div.start', null,
       saved && h('button.btn.main', { onclick: () => openGame(saved) },
@@ -675,6 +707,8 @@ function homePage() {
 let place = 'home'; // or 'story'
 
 const beat = (v) => { const best = leaders(v); return best.length === 1 && best[0] === v.seat; };
+/** Beating a story opponent is not enough: the level's skill has to be shown in the same game. */
+const passed = (v) => beat(v) && goalMet(v);
 const faceEl = (foe) => {
   const el = h('span.face', { 'aria-hidden': 'true' });
   el.style.backgroundImage = picture(`face-${foe.name}`, () => portrait(foe.name));
@@ -682,24 +716,20 @@ const faceEl = (foe) => {
 };
 
 function storyPage() {
-  const beaten = store.get('beaten', 0);
-  const saved = store.get('storyGame');
-  const levels = [...new Set(STORY.map((f) => f.level))];
+  const beaten = store.get('passed', 0);
+  const saved = savedGame('storyGame');
   return h('main.home.story', null,
     h('header', null,
       h('h1', null, 'Story'),
-      h('p', null, beaten === STORY.length ? 'You beat them all, even Viola.' : 'Win a full game to meet the next player.')),
-    levels.map((level) => h('section', null,
-      h('h2', null, level),
-      STORY.map((foe, n) => {
-        if (foe.level !== level) return null;
-        const locked = n > beaten;
-        const playing = saved?.story === n && saved.phase !== 'gameEnd';
-        const state = playing ? `Carry on from round ${saved.round}` : locked ? `Beat ${STORY[n - 1].name} first` : n < beaten ? 'Beaten. Play again' : 'Play';
-        return h(`button.foe${n === beaten || playing ? '.next' : ''}`, { key: `foe-${n}`, disabled: locked && !playing, onclick: () => (playing ? openGame(saved) : foeDialog(n)) },
-          faceEl(foe), h('span', null, h('b', null, foe.full ?? foe.name), h('small', null, state)),
-          n < beaten && h('i', { 'aria-hidden': 'true' }, '✓'));
-      }))),
+      h('p', null, beaten >= STORY.length ? 'You finished every level, even Nona’s.' : 'Win the game and meet the goal to move up a level.')),
+    h('section', null, STORY.map((foe, n) => {
+      const locked = n > beaten;
+      const playing = saved?.story === n && saved.phase !== 'gameEnd';
+      const state = playing ? `Carry on from round ${saved.round}` : locked ? `Finish level ${n} first` : n < beaten ? 'Done. Play again' : `Play ${foe.name}. ${foe.goal.text}`;
+      return h(`button.foe${n === beaten || playing ? '.next' : ''}`, { key: `foe-${n}`, disabled: locked && !playing, onclick: () => (playing ? openGame(saved) : foeDialog(n)) },
+        faceEl(foe), h('span', null, h('b', null, `${n + 1}. ${LEVELS[n + 1].name}`), h('small', null, state)),
+        n < beaten && h('i', { 'aria-hidden': 'true' }, '✓'));
+    })),
     h('footer', null, h('button.link', { onclick: () => { place = 'home'; render(); scrollTo(0, 0); } }, 'Home'), h('button.link', { key: 'stats', onclick: statsDialog }, 'Stats'), h('button.link', { onclick: rulesDialog }, 'How to play')));
 }
 
@@ -710,11 +740,14 @@ function openGame(saved) {
 
 function foeDialog(n) {
   const foe = STORY[n];
-  const saved = store.get('storyGame');
+  const saved = savedGame('storyGame');
   openDialog('foe',
-    h('div.meet', null, faceEl(foe), h('div', null, h('h2', null, foe.full ?? foe.name), h('p', null, foe.level))),
+    h('div.meet', null, faceEl(foe), h('div', null, h('h2', null, foe.name), h('p', null, `Level ${n + 1}: ${LEVELS[n + 1].name}`))),
     h('p.says', null, `“${foe.hello}”`),
-    h('p', null, foe.plays),
+    h('ul.stats', null,
+      h('li', null, h('span', null, 'New', h('small', null, LEVELS[n + 1].about))),
+      h('li', null, h('span', null, `Goal: ${foe.goal.text.toLowerCase()}`, h('small', null, `${foe.goal.how} You need to win as well.`)), h('b', null, `${LEVELS[n + 1].rounds} rounds`)),
+      h('li', null, h('span', null, foe.name, h('small', null, foe.plays)))),
     saved && saved.phase !== 'gameEnd' && h('p', null, `This ends your game with ${STORY[saved.story].name}.`),
     h('button.btn.main', { onclick: () => { closeDialog(); session = ComputerGame.story(n); onView(); } }, `Play ${foe.name}`),
     h('button.btn', { onclick: () => $dialog.close() }, 'Cancel'));
@@ -724,8 +757,9 @@ function computerDialog() {
   openDialog('computer',
     h('h2', null, 'Play the computer'),
     choice('Opponents', 'bots', [[1, '1'], [2, '2'], [3, '3']]),
-    choice('Level', 'level', [['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard']]),
-    h('button.btn.main', { onclick: () => { closeDialog(); session = ComputerGame.start(setup.bots, setup.level); onView(); } }, 'Start a new game'),
+    levelChoice(),
+    choice('How well they play', 'level', [['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard']]),
+    h('button.btn.main', { onclick: () => { closeDialog(); session = ComputerGame.start(setup.bots, setup.level, setup.rules); onView(); } }, 'Start a new game'),
     h('button.btn', { onclick: () => $dialog.close() }, 'Cancel'));
 }
 
@@ -796,9 +830,10 @@ function lobbyPage() {
         ? h('p', null, playing ? 'This room is playing a single game, so there is no tournament to watch.' : 'The tournament will appear here when it starts.')
         : out ? h('p', null, 'The host took you out of this game. You can join in when they start another.')
         : [h('p', null, planText(n)),
+          host && levelChoice(),
           host && n > 4 && choice('Rounds in each game', 'cupRounds', CUP_ROUNDS.map((x) => [x, String(x)])),
           host
-            ? h('button.btn.main', { disabled: n < 2, onclick: () => session.send({ t: 'start', rounds: setup.cupRounds }) }, n < 2 ? 'Waiting for players' : n > 4 ? `Start the tournament` : `Start with ${n} players`)
+            ? h('button.btn.main', { disabled: n < 2, onclick: () => session.send({ t: 'start', rounds: setup.cupRounds, level: setup.rules }) }, n < 2 ? 'Waiting for players' : n > 4 ? `Start the tournament` : `Start with ${n} players`)
             : h('p', null, `Waiting for ${players[session.host]} to start.`)]),
       !watch && alertsButton()),
     h('button.link', { onclick: rulesDialog }, 'How to play'),
@@ -858,7 +893,7 @@ function cupPage() {
       h('h1', null, champions ?? 'Tournament'),
       h('p', { role: 'status' }, !connected ? 'Reconnecting…' : champions ? `${cup.champions.length > 1 ? 'share' : 'wins'} the tournament. ${note}` : note)),
     play && h('button.btn.main', { key: 'play', onclick: () => session.show('table') }, play),
-    champions && session.isHost && h('button.btn.main', { key: 'again', onclick: () => session.send({ t: 'start', rounds: cup.rounds }) }, 'Start another tournament'),
+    champions && session.isHost && h('button.btn.main', { key: 'again', onclick: () => session.send({ t: 'start', rounds: cup.rounds, level: cup.level }) }, 'Start another tournament'),
     h('div.stages', null, cup.stages.map((stage, i) => h('section.stage', null,
       h('h2', null, stage.name),
       h('div', null, stage.tables.map((t) => cupTable(t, stage, cup.stages[i - 1])))))),
@@ -903,14 +938,14 @@ const takeOver = () => session.send({ t: 'back' });
 
 // ---------- Stats ----------
 const myStats = () => {
-  const kept = store.get('stats', { beaten: store.get('beaten', 0) });
+  const kept = store.get('music-stats', { beaten: store.get('passed', 0) });
   return { ...NO_STATS, ...kept, won: kept.won ?? kept.out ?? 0 };
 };
 const RECORD_NAMES = {
   fastest: ['Fastest round', timeText],
   turns: ['Fewest turns to go out', String],
   mostPiles: ['Most piles in a game', String],
-  lowest: ['Lowest score over 13 rounds', String],
+  lowest: ['Lowest score over 13 rounds', points],
 };
 
 /** Adds this game to the player's own totals, and keeps what is new to show with the result. */
@@ -921,9 +956,9 @@ function keepStats() {
   const { stats, records, rewards } = record(myStats(), v, {
     skip: online && session.isCovered(v.seat),
     champion: Boolean(session.cup?.champions?.includes(session.seat)),
-    beaten: store.get('beaten', 0),
+    beaten: store.get('passed', 0),
   });
-  store.set('stats', stats);
+  store.set('music-stats', stats);
   session.news = [...(session.news ?? []),
     ...rewards.map((key) => REWARDS.find((x) => x.key === key)).map((x) => [x.icon, 'New reward', x.name]),
     ...records.map((key) => ['⭐', 'Your new record', `${RECORD_NAMES[key][0]}: ${RECORD_NAMES[key][1](stats[key])}`])];
@@ -935,7 +970,9 @@ const AWARDS = {
   inOne: ['Out in one', (n) => (n === 1 ? 'Once' : `${n} times`)],
   out: ['Most rounds won', String],
   piles: ['Most piles', String],
-  floaters: ['Most floaters taken', String],
+  runs: ['Most runs', String],
+  chords: ['Most chords', String],
+  wilds: ['Most wilds taken', String],
 };
 
 function statsDialog() {
@@ -943,7 +980,7 @@ function statsDialog() {
   const v = session?.view;
   const game = v?.history && gameStats(v);
   const mine = myStats();
-  mine.beaten = Math.max(mine.beaten, store.get('beaten', 0));
+  mine.beaten = Math.max(mine.beaten, store.get('passed', 0));
   const got = earned(mine);
   openDialog('stats',
     h('h2', null, 'Stats and rewards'),
@@ -958,13 +995,15 @@ function statsDialog() {
         line('Rounds won', `${mine.won} of ${mine.rounds}`),
         line('Games won', `${mine.wins} of ${mine.games}`),
         line('Piles put down', String(mine.piles)),
-        line('Floaters taken', String(mine.floaters)),
+        line('Runs laid', String(mine.runs)),
+        line('Chords laid', String(mine.chords)),
+        line('Wilds taken', String(mine.wilds)),
         line('Total time played', timeText(mine.ms)))
       : h('p', null, 'These fill in once you finish a round.')),
     h('section', null, h('h3', null, 'Rewards', h('small', null, `${got.length} of ${REWARDS.length}`)), h('ul.rewards', null, REWARDS.map((x) => {
       const has = got.includes(x.key);
       return h(`li${has ? '.has' : ''}`, null, h('span', { 'aria-hidden': 'true' }, x.icon), h('b', null, x.name),
-        h('small', null, x.how, has ? h('i', null, 'Earned') : x.goal > 1 && !['reed', 'viola'].includes(x.key) && h('i', null, `${x.of(mine)} of ${x.goal}`)));
+        h('small', null, x.how, has ? h('i', null, 'Earned') : x.goal > 1 && !['keys', 'maestro'].includes(x.key) && h('i', null, `${x.of(mine)} of ${x.goal}`)));
     }))),
     h('div.finish', null, h('button.btn.main', { onclick: () => $dialog.close() }, 'Done')));
 }
@@ -1036,10 +1075,11 @@ function say(seat, foe, text) {
 // ---------- Game ----------
 const nameOf = (v, seat) => (seat === v.seat ? 'You' : v.players[seat].name);
 
-function sortHand(hand, floater) {
+function sortHand(hand, v) {
+  const rules = rulesOf(v);
   const key = (c) => {
-    if (rankOf(c) === floater) return 1000 + suitOf(c);
-    return sortBy === 'suit' ? suitOf(c) * 13 + rankOf(c) : rankOf(c) * 4 + suitOf(c);
+    if (isHome(c, rules)) return 1000 + lengthOf(c);
+    return sortBy === 'suit' ? c : noteOf(c) * 4 + lengthOf(c);
   };
   return [...hand].sort((a, b) => key(a) - key(b));
 }
@@ -1048,27 +1088,73 @@ function choose(title, options) {
   openDialog('choice', h('h2', null, title), options, h('button.btn', { onclick: () => $dialog.close() }, 'Cancel'));
 }
 
+const capital = (text) => text.replace(/^./, (x) => x.toUpperCase());
+
 function putDown(v) {
   const cards = [...selected];
-  const options = readPiles(cards, v.floater);
+  const rules = rulesOf(v);
+  const found = readPiles(cards, rules);
+  // A chord that has to be named is one choice, so as not to give its name away.
+  const options = rules.naming ? found.filter((o) => o.type !== 'chord') : found;
+  const chord = found.length > options.length && h('button.option', { key: 'chord', onclick: () => nameDialog(v, cards) }, 'A chord');
   const play = (as) => { closeDialog(); session.send({ t: 'meld', cards, as }); };
-  if (options.length === 1) return play(options[0]);
-  choose('What is this pile?', options.map((o) => h('button.option', { onclick: () => play(o) },
-    pileName(o).replace(/^./, (x) => x.toUpperCase()), pileCards(o, v.floater))));
+  if (chord && !options.length) return nameDialog(v, cards);
+  if (options.length === 1 && !chord) return play(options[0]);
+  choose('What is this pile?', [...options.map((o) => h('button.option', { onclick: () => play(o) }, capital(pileName(o, rules)), pileCards(o, v))), chord]);
+}
+
+/** Levels 5 and 6: say what a chord is before it goes down. */
+function nameDialog(v, cards) {
+  const rules = rulesOf(v);
+  const kinds = Object.entries(KINDS).filter(([, k]) => k.from <= rules.level);
+  const picked = { root: null, kind: null };
+  const go = h('button.btn.main', { key: 'name', disabled: true, onclick: () => { closeDialog(); session.send({ t: 'meld', cards, as: { type: 'chord', ...picked } }); } }, 'Choose a root and a type');
+  const pick = (key, value) => (e) => {
+    picked[key] = value;
+    for (const b of e.currentTarget.parentElement.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
+    if (picked.root === null || !picked.kind) return;
+    go.disabled = false;
+    go.textContent = `Call it ${chordName(picked, rules)}`;
+  };
+  const group = (title, buttons) => h('fieldset.field', null, h('legend', null, title), h('div.names', null, buttons));
+  openDialog('choice',
+    h('h2', null, 'Name this chord'),
+    h('div.option.shown', null, h('span.cards', null, sortHand(cards, v).map((c) => cardEl(c, { v })))),
+    group('Root', Array.from({ length: 12 }, (_, root) => h('button', { type: 'button', 'data-root': root, 'aria-pressed': 'false', onclick: pick('root', root) }, rootLabel(root, rules)))),
+    group('Type', kinds.map(([kind, k]) => h('button', { type: 'button', 'data-kind': kind, 'aria-pressed': 'false', onclick: pick('kind', kind) }, k.label))),
+    rules.fine > 0 && h('p', null, `A wrong name scores ${rules.fine} points.`),
+    go,
+    h('button.btn', { onclick: () => $dialog.close() }, 'Cancel'));
+}
+
+/** Why a name was wrong, without giving the right one away. */
+function wrongDialog(v) {
+  const { name, needs, cards, fine } = v.wrong;
+  const rules = rulesOf(v);
+  openDialog('wrong',
+    h('h2', null, `Not ${name}`),
+    h('ul.stats', null,
+      h('li', null, h('span', null, `${name} is`), h('b', null, needs.join(', '))),
+      h('li', null, h('span', null, 'You have'), h('b', null, sortHand(cards, v).map((c) => rules.names[noteOf(c)] + (isHome(c, rules) ? ' (wild)' : '')).join(', ')))),
+    h('p', null, `Your cards are back in your hand.${fine ? ` That scored ${fine} points.` : ''}`),
+    h('button.btn.main', { onclick: () => $dialog.close() }, 'Try again'));
 }
 
 function addSelected(v, pile) {
   const [card] = selected;
-  const options = addOptions(pile, card, v.floater);
+  const rules = rulesOf(v);
+  const options = addOptions(pile, card, rules);
+  const name = cardName(card, rules);
   if (!hasPile(v, v.seat)) return toast('Put down a pile of your own first.');
-  if (!options.length) return toast(`The ${cardName(card)} doesn’t go there.`);
+  if (!options.length) return toast(`The ${name} doesn’t go there.`);
   const play = (at) => { closeDialog(); session.send({ t: 'add', pile: pile.id, card, at }); };
   if (options.length === 1) return play(options[0]);
-  choose(`Where does the ${cardName(card)} go?`, options.map((at) => h('button.option', { onclick: () => play(at) }, (() => {
-    if (at.kind === 'swap' || at.kind === 'replace') return `Swap it for the ${cardName(pile.cards[at.index])}`;
-    if (at.kind === 'join') return `Add it as the fourth ${rankName(pile.rank)}`;
-    const r = at.kind === 'low' ? pile.start - 1 : pile.start + pile.cards.length;
-    return `As the ${rankName(r)}, at the ${at.kind === 'low' ? 'start' : 'end'}`;
+  choose(`Where does the ${name} go?`, options.map((at) => h('button.option', { onclick: () => play(at) }, (() => {
+    if (at.kind === 'swap' || at.kind === 'replace') return `Swap it for the ${cardName(pile.cards[at.index], rules)}`;
+    if (at.kind === 'join') return `Add it as the fourth ${rules.names[pile.note]}`;
+    if (at.kind === 'grow') return `As ${rules.names[at.note]}, to make the chord bigger`;
+    const place = at.kind === 'low' ? pile.start - 1 : pile.start + pile.cards.length;
+    return `As ${noteName(rules.line[place], rules)}, at the ${at.kind === 'low' ? 'start' : 'end'}`;
   })())));
 }
 
@@ -1085,7 +1171,7 @@ function statusText(v) {
     const newest = v.log.at(-1);
     return [`${v.players[v.turn].name}'s turn`, newest ? `${nameOf(v, newest.seat)} ${newest.text.replace(/^starts/, newest.seat === v.seat ? 'start' : 'starts')}` : ''];
   }
-  if (mustPlay(v)) return [`Play the ${cardLabel(v.mustPlay)}`, 'Use it this turn, or put it back'];
+  if (mustPlay(v)) return [`Play the ${cardName(v.mustPlay, rulesOf(v)).replace(/ note$/, '')}`, 'Use it this turn, or put it back'];
   if (v.drawn) return ['Your turn', selected.length === 1 ? 'Play it, or tap the discards' : 'Play if you can, then discard one card'];
   if (!canDraw(stockOf(v))) return ['Your turn', 'Nothing to pick up. Play if you can, then discard one card'];
   return ['Your turn. Pick up a card', recent];
@@ -1093,7 +1179,8 @@ function statusText(v) {
 
 function gamePage() {
   const v = session.view;
-  const { floater, seat } = v;
+  const { seat } = v;
+  const rules = rulesOf(v);
   const covered = session.online && session.isCovered(seat);
   const mine = v.phase === 'play' && v.turn === seat && !covered;
   const hand = v.hands[seat];
@@ -1105,14 +1192,14 @@ function gamePage() {
   const canTop = mine && !v.drawn && v.discardCount > 0;
   const top = v.discard[0];
   const canDrop = readyToDiscard(v, mine, drawable);
-  const readable = canPlay && readPiles(selected, floater).length > 0;
+  const readable = canPlay && readPiles(selected, rules).length > 0;
   const [headline, detail] = statusText(v);
   const offline = session instanceof OnlineGame && !session.connected;
 
   return h('main.game', null,
     h('header.top', null,
-      h('b', null, `${rankName(floater)} is floater`),
-      h('span', null, `Round ${v.round}`, h('span.of', null, ` of ${v.rounds ?? ROUNDS}`)),
+      h('b', null, `${rules.key} major`, h('small', null, `${capital(noteName(rules.wild, rules))} is wild`)),
+      h('span', null, `Round ${v.round}`, h('span.of', null, ` of ${v.rounds ?? ROUNDS}`), v.story !== undefined && h('small', null, `Goal: ${Math.min(goalCount(v), STORY[v.story].goal.need)} of ${STORY[v.story].goal.need}`)),
       canReact() && h('button.link.react', { key: 'react', 'aria-label': 'React', 'aria-expanded': String(picking), onclick: () => { picking = !picking; render(); } }, '🙂'),
       h('button.link', { key: 'menu', onclick: () => menuDialog(v) }, 'Menu')),
     h('ul.players', null, v.players.map((p, i) => {
@@ -1120,17 +1207,17 @@ function gamePage() {
       const away = !gone && session.online && !session.isOnline(i) && !session.isCovered(i);
       return h(`li.player${v.phase === 'play' && v.turn === i ? '.turn' : ''}${away || gone ? '.away' : ''}`, { 'data-seat': i },
         h('b', null, nameOf(v, i)),
-        h('span', null, `${gone ? 'left' : away ? 'away' : `${v.counts[i]} card${v.counts[i] === 1 ? '' : 's'}`}, ${sum[i]}`, h('i', null, ` point${sum[i] === 1 ? '' : 's'}`)));
+        h('span', null, `${gone ? 'left' : away ? 'away' : `${v.counts[i]} card${v.counts[i] === 1 ? '' : 's'}`}, ${points(sum[i] + (v.phase === 'play' ? v.fine[i] : 0))}`, h('i', null, ' points')));
     })),
     h('section.table', { 'aria-label': 'Table' },
       v.piles.length
         ? h('div.piles', null, v.piles.map((p) => {
           const one = canPlay && selected.length === 1;
-          const fits = one && own && addOptions(p, selected[0], floater).length > 0;
-          return h(`button.pile${p.cards.length > 7 ? '.long' : ''}${fits && hints ? '.fits' : ''}`, { key: `pile-${p.id}`, 'data-sunk': p.type === 'set' && p.rank === floater, disabled: hints ? !fits : !one, 'aria-label': `${nameOf(v, p.owner)}: ${pileName(p)}${p.cards.some((_, i) => isWild(p, i)) ? ', with a floater to take' : ''}`, onclick: () => addSelected(v, p) },
-            h('span.owner', null, nameOf(v, p.owner)), pileCards(p, floater, true));
+          const fits = one && own && addOptions(p, selected[0], rules).length > 0;
+          return h(`button.pile${p.cards.length > 7 ? '.long' : ''}${fits && hints ? '.fits' : ''}`, { key: `pile-${p.id}`, 'data-sunk': isHomeSet(p, rules), disabled: hints ? !fits : !one, 'aria-label': `${nameOf(v, p.owner)}: ${pileName(p, rules)}${p.cards.some((_, i) => isWild(p, i, rules)) ? ', with a wild to take' : ''}`, onclick: () => addSelected(v, p) },
+            h('span.owner', null, nameOf(v, p.owner), p.type === 'chord' && h('b', null, chordName(p, rules))), pileCards(p, v, true));
         }))
-        : h('p.empty-note', null, 'No piles yet. Put down three of a kind, or three in a row in one suit.')),
+        : h('p.empty-note', null, `No piles yet. Put down three of one note, all different lengths, ${v.level === 1 ? 'or three neighbours' : `three neighbours in ${rules.key} major`}${v.level > 2 ? ', or a chord' : ''}${v.level === 1 ? '' : ', all'} in one length.`)),
     h('section.tray', { 'aria-label': 'Your hand' },
       picking && canReact() && reactions(),
       h('div.status', null,
@@ -1139,10 +1226,10 @@ function gamePage() {
           deckButton(v, drawable),
           top === undefined
             ? h('button.card.empty', { key: 'discard', disabled: !canDrop, 'aria-label': 'Discard here', onclick: () => discardSelected() })
-            : h('div.heap', null, underTop(v), lay(cardEl(top, { floater, tag: 'button', key: 'discard', 'data-zone': 'top', disabled: !canTop && !canDrop, onclick: () => (canDrop ? discardSelected() : session.send({ t: 'draw', from: 'discard' })) }), top)))),
+            : h('div.heap', null, underTop(v), lay(cardEl(top, { v, tag: 'button', key: 'discard', 'data-zone': 'top', disabled: !canTop && !canDrop, onclick: () => (canDrop ? discardSelected() : session.send({ t: 'draw', from: 'discard' })) }), top)))),
       handEl(v, hand),
       covered ? h('div.actions', null, h('button.btn.main', { key: 'back', onclick: takeOver }, 'Take over')) : h('div.actions', null,
-        h('button.btn.sort', { key: 'sort', 'aria-label': sortBy === 'suit' ? 'Sort by number' : 'Sort by suit', onclick: () => { sortBy = sortBy === 'suit' ? 'rank' : 'suit'; store.set('sort', sortBy); render(); } }, 'Sort'),
+        h('button.btn.sort', { key: 'sort', 'aria-label': sortBy === 'suit' ? 'Sort by note' : 'Sort by length', onclick: () => { sortBy = sortBy === 'suit' ? 'rank' : 'suit'; store.set('sort', sortBy); render(); } }, 'Sort'),
         h(`button.btn${readable ? '.main' : ''}`, { key: 'meld', disabled: !readable, onclick: () => putDown(v) }, 'Put down'),
         finishButton(v, mine, drawable))));
 }
@@ -1179,9 +1266,9 @@ function finishButton(v, mine, drawable) {
 }
 
 function handEl(v, hand) {
-  const el = h('div.hand', null, sortHand(hand, v.floater).map((c) => {
+  const el = h('div.hand', null, sortHand(hand, v).map((c) => {
     const card = cardEl(c, {
-      floater: v.floater,
+      v,
       tag: 'button',
       key: `card-${c}`,
       'data-zone': 'hand',
@@ -1204,8 +1291,8 @@ function scoreTable(v) {
   return h('div.scroll', null, h('table', null,
     h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Round'), v.players.map((_, i) => h('th', { scope: 'col' }, nameOf(v, i))))),
     h('tbody', null,
-      h('tr.total', null, h('th', { scope: 'row' }, 'Total'), sum.map((n) => h('td', null, h('b', null, String(n))))),
-      v.scores.map((row, r) => h('tr', null, h('td', null, `${r + 1} (${rankLabel(r + 1)})`), row.map((n) => h('td', null, String(n ?? '–'))))))));
+      h('tr.total', null, h('th', { scope: 'row' }, 'Total'), sum.map((n) => h('td', null, h('b', null, points(n))))),
+      v.scores.map((row, r) => h('tr', null, h('td', null, `${r + 1} (${KEYS[r]})`), row.map((n) => h('td', null, n === null ? '–' : points(n))))))));
 }
 
 function menuDialog(v) {
@@ -1227,10 +1314,9 @@ function menuDialog(v) {
 
 /** Who wins a round that nobody can finish. */
 function stuckText(v) {
-  const won = v.scores.at(-1).flatMap((n, i) => (n === 0 ? [i] : []));
-  if (!won.length) return 'The round ends and everyone counts their hand.'; // it ended before the lowest hand won
-  if (won.length > 1) return `${listOf(won.map((i) => nameOf(v, i)))} have the lowest hand, so they share the round and score 0.`;
-  return won[0] === v.seat ? 'You have the lowest hand, so you win the round and score 0.' : `${nameOf(v, won[0])} has the lowest hand, so they win the round and score 0.`;
+  const won = wonRound(v, v.scores.length - 1);
+  if (won.length > 1) return `${listOf(won.map((i) => nameOf(v, i)))} have the lowest hand, so they share the round.`;
+  return won[0] === v.seat ? 'You have the lowest hand, so you win the round.' : `${nameOf(v, won[0])} has the lowest hand, so they win the round.`;
 }
 
 function resultDialog(v) {
@@ -1242,7 +1328,7 @@ function resultDialog(v) {
     const tied = lowest(v);
     if (tied.length > best.length) {
       const won = roundsWon(v);
-      tieBreak = `Tied on ${totals(v)[best[0]]} points, so most rounds won decides it. ${tied.map((i) => `${nameOf(v, i)}: ${won[i]}`).join(', ')}.`;
+      tieBreak = `Tied on ${points(totals(v)[best[0]])} points, so most rounds won decides it. ${tied.map((i) => `${nameOf(v, i)}: ${won[i]}`).join(', ')}.`;
     }
     if (best.length > 1) title = `${best.map((i) => nameOf(v, i)).join(' and ')} tie for the win`;
     else title = best[0] === v.seat ? 'You win the game!' : `${nameOf(v, best[0])} wins the game`;
@@ -1251,9 +1337,12 @@ function resultDialog(v) {
   else title = v.winner === v.seat ? 'You went out!' : `${nameOf(v, v.winner)} went out`;
   const host = !(session instanceof OnlineGame) || session.isHost;
   const foe = over && STORY[v.story];
-  const won = foe && beat(v);
+  const beaten = foe && beat(v);
+  const won = foe && passed(v);
   const next = won && STORY[v.story + 1];
-  if (won) title = `You beat ${foe.name}!`;
+  if (won) title = `Level ${v.story + 1} done!`;
+  else if (beaten) title = `You beat ${foe.name}, but missed the goal`;
+  const goal = STORY[v.story]?.goal;
   const cup = cupPlace();
   let cupNote;
   if (cup && !over) cupNote = cup.next && `${places(cup.table.size) === 2 ? 'The top two go' : 'The winner goes'} through to ${theStage(cup.next.name)}.`;
@@ -1264,15 +1353,16 @@ function resultDialog(v) {
 
   openDialog('result',
     foe ? h('div.meet', null, faceEl(foe), h('h2', null, title)) : h('h2', null, title),
-    foe && h('p', null, !won ? `Finish with a lower score than ${foe.name} to move on.` : next ? `${next.name} is up next.` : 'You’ve beaten everyone. The story is yours.'),
+    foe && h('p', null, !won ? 'Win the game and meet the goal in one go to move up.' : next ? `${next.name} is up next.` : 'You’ve finished every level. The story is yours.'),
+    goal && h('p.goal', null, h('b', null, goal.text), ` You have ${goalCount(v)} of ${goal.need}.`),
     v.stuck && h('p', null, `${v.stuck === 'reshuffles' ? 'The deck has been reshuffled six times, so the round ends.' : 'No card fits on the piles, and nobody has enough left for a new one.'} ${stuckText(v)}`),
     cupNote && h('p', null, cupNote),
     tieBreak && h('p', null, tieBreak),
     session.news?.length > 0 && h('ul.news', { 'aria-label': 'New for you' }, session.news.map(([icon, what, name]) => h('li', null, h('span', { 'aria-hidden': 'true' }, icon), h('span', null, h('small', null, what), h('b', null, name))))),
     canReact() && reactions(),
     h('div.left', null, v.hands.map((cards, i) => cards.length > 0 && h('div', null,
-      h('b', null, `${nameOf(v, i)}: ${handPoints(cards, v.floater)} points left in hand`),
-      sortHand(cards, v.floater).map((c) => cardEl(c, { floater: v.floater }))))),
+      h('b', null, `${nameOf(v, i)}: ${points(handPoints(cards, rulesOf(v)))} points left in hand`),
+      sortHand(cards, v).map((c) => cardEl(c, { v }))))),
     scoreTable(v),
     h('button.link', { key: 'stats', onclick: statsDialog }, 'Stats and rewards'),
     h('div.finish', null, foe
@@ -1284,7 +1374,7 @@ function resultDialog(v) {
       : over
       ? [host ? h('button.btn.main', { onclick: () => { closeDialog(); session.again(); } }, 'Play again') : h('p', null, `${session.players[session.host]} can start another game.`),
         h('button.btn', { onclick: goHome }, 'Home')]
-      : h('button.btn.main', { onclick: () => session.send({ t: 'next' }) }, `Start round ${v.round + 1}: ${rankName(v.round + 1)}s float`)));
+      : h('button.btn.main', { onclick: () => session.send({ t: 'next' }) }, `Start round ${v.round + 1}: ${KEYS[v.round]} major`)));
 }
 
 let resultTimer;

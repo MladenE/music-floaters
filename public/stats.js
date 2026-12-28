@@ -24,13 +24,15 @@ export function gameStats(view) {
   best('inOne', each((i) => won.filter((r) => r.inOne && r.winner === i).length), Math.max);
   best('out', each((i) => done.filter((r) => wonBy(r).includes(i)).length), Math.max);
   best('piles', each((i) => sumOf(rows, 'piles', i)), Math.max);
-  best('floaters', each((i) => sumOf(rows, 'floaters', i)), Math.max);
+  best('runs', each((i) => sumOf(rows, 'runs', i)), Math.max);
+  best('chords', each((i) => sumOf(rows, 'chords', i)), Math.max);
+  best('wilds', each((i) => sumOf(rows, 'wilds', i)), Math.max);
   return { ms: rows.reduce((sum, r) => sum + r.ms, 0), rounds: done.length, awards };
 }
 
 /** A player's totals before their first game. Records are null until set. */
 export const NO_STATS = {
-  games: 0, wins: 0, cups: 0, rounds: 0, won: 0, out: 0, inOne: 0, piles: 0, floaters: 0, ms: 0, run: 0, bestRun: 0,
+  games: 0, wins: 0, cups: 0, rounds: 0, won: 0, out: 0, inOne: 0, piles: 0, runs: 0, chords: 0, wilds: 0, ms: 0, run: 0, bestRun: 0,
   fastest: null, turns: null, mostPiles: null, lowest: null, beaten: 0, seen: [],
 };
 
@@ -43,12 +45,14 @@ export const REWARDS = [
   { key: 'quick', icon: '⚡', name: 'Quick finish', how: 'Go out within 3 turns', goal: 1, of: (s) => Number(s.turns !== null && s.turns <= 3) },
   { key: 'minute', icon: '⏱️', name: 'Under a minute', how: 'Go out in under a minute', goal: 1, of: (s) => Number(s.fastest !== null && s.fastest < 60_000) },
   { key: 'run', icon: '🎩', name: 'Hat-trick', how: 'Win 3 rounds in a row', goal: 3, of: (s) => s.bestRun },
-  { key: 'thief', icon: '🛟', name: 'Floater thief', how: 'Take 10 floaters from piles', goal: 10, of: (s) => s.floaters },
+  { key: 'thief', icon: '🛟', name: 'Wild thing', how: 'Take 10 wilds from piles', goal: 10, of: (s) => s.wilds },
   { key: 'builder', icon: '🃏', name: 'Pile driver', how: 'Put down 100 piles', goal: 100, of: (s) => s.piles },
-  { key: 'low', icon: '🪶', name: 'Light as a feather', how: 'Finish 13 rounds with under 50 points', goal: 1, of: (s) => Number(s.lowest !== null && s.lowest < 50) },
+  { key: 'low', icon: '🪶', name: 'Light as a feather', how: 'Finish 13 rounds with under 12 points', goal: 1, of: (s) => Number(s.lowest !== null && s.lowest < 12) },
   { key: 'regular', icon: '🪑', name: 'Regular', how: 'Finish 10 games', goal: 10, of: (s) => s.games },
-  { key: 'reed', icon: '🕵️', name: 'New rules', how: 'Beat Reed in Story mode', goal: 5, of: (s) => s.beaten },
-  { key: 'viola', icon: '👑', name: 'Card counter', how: 'Beat Viola in Story mode', goal: 6, of: (s) => s.beaten },
+  { key: 'scales', icon: '🪜', name: 'Up the ladder', how: 'Lay 25 runs', goal: 25, of: (s) => s.runs },
+  { key: 'chords', icon: '🎶', name: 'In harmony', how: 'Lay 25 chords', goal: 25, of: (s) => s.chords },
+  { key: 'keys', icon: '🗝️', name: 'Key holder', how: 'Finish level 4 in Story mode', goal: 4, of: (s) => s.beaten },
+  { key: 'maestro', icon: '👑', name: 'Maestro', how: 'Finish level 6 in Story mode', goal: 6, of: (s) => s.beaten },
   { key: 'cup', icon: '🏆', name: 'Champion', how: 'Win a tournament', goal: 1, of: (s) => s.cups },
 ];
 export const earned = (stats) => REWARDS.filter((r) => r.of(stats) >= r.goal).map((r) => r.key);
@@ -81,7 +85,9 @@ export function record(stats, view, { skip = false, champion = false, beaten = 0
     s.rounds++;
     s.ms += r.ms;
     s.piles += r.piles[seat];
-    s.floaters += r.floaters[seat];
+    s.runs += r.runs[seat];
+    s.chords += r.chords[seat];
+    s.wilds += r.wilds[seat];
     if (!wonBy(r).includes(seat)) { s.run = 0; continue; }
     s.won++;
     s.run++;

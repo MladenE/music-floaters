@@ -1,6 +1,7 @@
 {
   "name": "music-floaters",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "description": "Music Floaters - a card game that teaches notes, scales and chords (PWA on Cloudflare Workers)",
   "scripts": {
@@ -9,6 +10,7 @@
     "strategy": "node tools/strategy.mjs 2080 --write",
     "build:three": "node tools/build-three.mjs",
     "balance": "node tools/balance.mjs",
+    "balance:engine": "node tools/engine-balance.mjs",
     "test": "node --test tests/*.test.mjs"
   },
   "devDependencies": {

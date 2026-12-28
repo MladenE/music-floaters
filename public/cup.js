@@ -36,18 +36,18 @@ export function planCup(n) {
 
 const over = (t) => t.game?.phase === 'gameEnd';
 
-function start(table, seats, names, rounds, rng, out = []) {
+function start(table, seats, names, { rounds, level }, rng, out = []) {
   table.seats = seats;
   table.lots = shuffle(seats.map((_, i) => i), rng); // settles anything points and rounds won cannot
-  table.game = newGame(seats.map((p) => ({ name: names[p] })), rng, rounds);
+  table.game = newGame(seats.map((p) => ({ name: names[p] })), rng, { rounds, level });
   seats.forEach((p, i) => { if (out.includes(p)) table.game = leave(table.game, i); });
 }
 
-/** cup: { rounds, stages }, as planned above. Each table that has started also has seats (which player sits where), lots and game. */
-export function newCup(names, rounds, rng = Math.random) {
-  const cup = { rounds, stages: planCup(names.length) };
+/** cup: { rounds, level, stages }, as planned above. Each table that has started also has seats (which player sits where), lots and game. */
+export function newCup(names, rounds, rng = Math.random, level = 1) {
+  const cup = { rounds, level, stages: planCup(names.length) };
   const draw = shuffle(names.map((_, i) => i), rng);
-  for (const table of cup.stages[0].tables) start(table, draw.splice(0, table.size), names, rounds, rng);
+  for (const table of cup.stages[0].tables) start(table, draw.splice(0, table.size), names, cup, rng);
   return cup;
 }
 
@@ -65,7 +65,7 @@ export function advance(cup, names, rng = Math.random, out = []) {
   const before = cup.stages[next - 1].tables;
   const { tables } = cup.stages[next];
   for (const table of tables) {
-    start(table, table.slots.map(({ from, place }) => before[from].seats[ranking(before[from])[place]]), names, cup.rounds, rng, out);
+    start(table, table.slots.map(({ from, place }) => before[from].seats[ranking(before[from])[place]]), names, cup, rng, out);
   }
   return tables;
 }
@@ -85,6 +85,7 @@ export const cupOver = (cup) => over(cup.stages.at(-1).tables[0]);
 export function cupView(cup) {
   return {
     rounds: cup.rounds,
+    level: cup.level,
     stages: cup.stages.map((stage) => ({
       name: stage.name,
       tables: stage.tables.map((t) => {

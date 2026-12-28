@@ -1,10 +1,8 @@
-# Music Floaters rules (draft)
+# Music Floaters rules
 
 Board: [[Music Floaters Board]] · Why the rules are like this: [[Design notes]] · Numbers: [[Balance]]
 
-Get rid of your notes by laying runs, sets and chords. Lowest score wins. Balance checked by simulation, not yet by real players.
-
-**The app does not play by these rules yet.** It still plays [[Original rules]].
+Get rid of your notes by laying runs, sets and chords. Lowest score wins. The app plays by these rules. Balance checked by simulation, not yet by real players. The game they grew from: [[Original rules]].
 
 ## Set-up
 
@@ -27,16 +25,18 @@ Get rid of your notes by laying runs, sets and chords. Lowest score wins. Balanc
 2. Lay or add to any piles you like. Lay one of your own before adding to anyone else's
 3. Discard one card. Discarding your last card ends the round
 
+- **More than one reading:** a home note can be itself or a wild. In G, the notes G, B, D are G major, or B minor with G standing in for F♯. The player says which
 - **Swaps:** play the note a wild stands for to take the wild, or play a wild to take the note it replaces. A home note used as itself is locked and doesn't count as wild
-- **Score:** going out scores 0. Others count the beats in hand: whole 4, half 2, quarter 1, eighth ½, any wild 6
+- **Score:** going out scores 0. Others count the beats in hand: whole 4, half 2, quarter 1, eighth ½, any wild 6. Fines for wrong names are added on top, even for the winner
+- **Rounds nobody can finish**, leaving a game and tournaments work as in [[Original rules]]
 
 ## Story levels
 
-Beat the opponent and meet the skill goal to move up. Each level keeps the piles before it, unless stated.
+Beat the opponent and meet the skill goal in the same game to move up. Outside the story, players pick any level. Each level keeps the piles before it, unless stated.
 
 | Level | What's new | Rounds | Skill goal |
 | --- | --- | --- | --- |
-| 1 | Sets, and runs of any neighbouring notes (C, C♯, D) | 3 | Read 10 notes |
+| 1 | Sets, and runs of any neighbouring notes (C, C♯, D) | 3 | Read 10 notes: play them to the table as themselves |
 | 2 | Runs must follow the key's scale | 5 | Lay 2 scale runs |
 | 3 | Major and minor chords, in the key | 5 | Lay 2 chords |
 | 4 | Every key | 13 | Lay runs or chords in 6 keys |

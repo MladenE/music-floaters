@@ -1,6 +1,7 @@
 // Sound effects, made from scratch with Web Audio, so there are no recordings to download.
 // soundsFor() decides what to play by comparing the table before and after a move; play() makes the noise.
-import { isWild, leaders } from './engine.js';
+import { isHomeSet, isWild, leaders } from './engine.js';
+import { lengthOf, noteOf, rulesOf } from './theory.js';
 import { cadence, latency, startMusic, stopMusic } from './music.js';
 
 /** What a player should hear when the view changes from old to v: [name, detail] in order. old is null for a new table. */
@@ -8,6 +9,8 @@ export function soundsFor(old, v) {
   const fresh = !old || old.round !== v.round || v.scores.length < old.scores.length;
   if (fresh) return v.phase === 'play' && v.log.length <= 1 ? [['deal'], ['discard'], ...(v.turn === v.seat ? [['turn']] : [])] : [];
   const out = [];
+  const rules = rulesOf(v);
+  if (v.wrong && v.wrong.n !== old.wrong?.n) out.push(['wrong']);
   if (v.deckCount > old.deckCount) out.push(['shuffle']);
   const held = (x) => (x.mustPlay ?? null) !== null;
   if (held(v) && !held(old)) out.push(['take']);
@@ -16,11 +19,12 @@ export function soundsFor(old, v) {
     const was = old.piles.find((q) => q.id === p.id);
     if (was && String(was.cards) === String(p.cards)) continue;
     const added = p.cards.length - (was?.cards.length ?? 0);
-    if (p.type === 'set' && p.rank === v.floater) out.push(['sink']);
+    if (isHomeSet(p, rules)) out.push(['sink']);
     else {
       out.push(['lay', Math.max(1, added)]);
-      const wild = (q) => (q ? q.cards.filter((_, i) => isWild(q, i)).length : 0);
+      const wild = (q) => (q ? q.cards.filter((_, i) => isWild(q, i, rules)).length : 0);
       if (wild(p) !== wild(was)) out.push(['float']);
+      out.push(['pile', tuneOf(p, rules)]);
     }
   }
   if (v.discardCount > old.discardCount) out.push([held(old) && !held(v) && v.turn === old.turn && v.phase === 'play' ? 'draw' : 'discard']);
@@ -30,6 +34,21 @@ export function soundsFor(old, v) {
   }
   else if (v.turn === v.seat && old.turn !== v.seat) out.push(['turn']);
   return out;
+}
+
+/** How a pile sounds: { notes: places above low C, length, together: whether they end as a chord }. A wild sounds as the note it stands for. */
+export function tuneOf(pile, rules) {
+  const notes = pile.cards.map((c, i) => {
+    if (!isWild(pile, i, rules)) return noteOf(c);
+    if (pile.type === 'run') return rules.line[pile.start + i];
+    return pile.type === 'set' ? pile.note : pile.notes[i];
+  });
+  if (pile.type !== 'set') return { notes: notes.sort((a, b) => a - b), lengths: notes.map(() => pile.length), together: pile.type === 'chord' };
+  // Longest first. A wild takes a length the others have left.
+  const own = pile.cards.map((c, i) => (isWild(pile, i, rules) ? null : lengthOf(c)));
+  const free = [0, 1, 2, 3].filter((l) => !own.includes(l));
+  const order = notes.map((note, i) => [own[i] ?? free.shift(), note]).sort((a, b) => a[0] - b[0]);
+  return { notes: order.map(([, note]) => note), lengths: order.map(([l]) => l), together: false };
 }
 
 // ---------- Making the sounds ----------
@@ -138,13 +157,28 @@ export const SOUNDS = {
     for (let i = 0; i < cards; i++) land(i < cards - 1 ? crisp : at, t + i * 0.085, 0.8);
     return cards * 0.085 + 0.05;
   },
+  /** The pile's own notes, keeping whole notes four times as long as quarters near enough, but never so long that the game waits. */
+  pile(at, t, { notes: list, lengths, together }) {
+    const step = [0.5, 0.36, 0.25, 0.17];
+    const ring = [1.8, 1.2, 0.7, 0.4];
+    const pitch = (note) => 261.63 * 2 ** (note / 12);
+    let at0 = t + 0.05;
+    list.forEach((note, i) => { bar(at, at0, pitch(note), 0.3, ring[lengths[i]]); at0 += step[lengths[i]]; });
+    if (together) {
+      list.forEach((note) => bar(at, at0, pitch(note), 0.18, Math.max(ring[lengths[0]], 0.9)));
+      at0 += 0.6;
+    }
+    return at0 - t;
+  },
+  // A chord with the wrong name: two notes that rub
+  wrong(at, t) { notes(at, t, [277.2, C4], 0.16, 0.24, 0.5); return 0.6; },
   discard(at, t) { land(at, t); return 0.3; },
-  // A floater going into play, or changing hands: light notes that rise like bubbles
+  // A wild going into play, or changing hands: light notes that rise like bubbles
   float(at, t) {
     [E5, G5, C6, E6].forEach((n, i) => tone(at, t + i * 0.065, 0.42, 0.11, { from: n * 0.97, to: n * 1.01, attack: 0.015 }));
     return 0.4;
   },
-  // A set of floaters, which nobody can take: down it goes
+  // A set of home notes, which nobody can take: down it goes
   sink(at, t) {
     for (let i = 0; i < 3; i++) land(at, t + i * 0.085, 0.8);
     tone(at, t + 0.28, 0.8, 0.36, { from: 420, to: 90, attack: 0.03 });
