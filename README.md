@@ -43,6 +43,8 @@ If you add files to `public/`, add them to `APP_SHELL` in `sw.js` and bump `CACH
 
 Cloudflare dashboard → **Workers & Pages** → **Create** → **Import a repository** → pick this repo. Leave the build command empty and keep the deploy command `npx wrangler deploy`. It deploys as `music-floaters`, separate from the original game.
 
+To try a branch before merging, use `npx wrangler preview` as the deploy command for other branches. Any binding added to `wrangler.jsonc` is needed under `previews` too.
+
 ## Licence
 
 No licence. The author keeps all rights: you may read the code here, but not copy, change or share it without permission.
